@@ -1289,6 +1289,48 @@ function fl_speed_stop() {
 	http.write_json({ ok : true, result : r });
 }
 
+/* 真实出口地址。
+ * 蜂窝 PDP 的 IPv4 在移动网里是 CGNAT 私网（真机 10.235.70.195），拿它当
+ * 「出口地址」是错的：外面看到的源地址是运营商 NAT 之后的公网 IP（实测
+ * 223.104.70.230 一类）。只有从设备本机、绑定 wwan0 发出去问才能拿到它。
+ * 结果缓存 60 秒：面板每次打开都会查，不缓存等于每开一次面板打两次外网。 */
+function _egress_one(url, fam) {
+	let p = null, v = '';
+	try {
+		p = popen(sprintf('curl -%s -s --connect-timeout 2 --max-time 4 ' +
+		                  '--interface wwan0 %s 2>/dev/null', fam, url), 'r');
+		if (p != null) v = p.read('all') ?? '';
+	} catch (e) { v = ''; }
+	if (p != null) { try { p.close(); } catch (e) { } }
+	v = trim(v);
+	if (v == '') return null;
+	if (fam == '4')
+		return match(v, /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/) != null ? v : null;
+	return (index(v, ':') >= 0 && match(v, /^[0-9a-fA-F:]+$/) != null) ? v : null;
+}
+
+function _egress() {
+	const CACHE = '/tmp/.udx-wan-egress.json';
+	const TTL = 60;
+	let now = time(), c = null;
+	try { c = json(_rd(CACHE)); } catch (e) { c = null; }
+	if (type(c) == 'object' && c != null && _int(c.t, 0) > 0 &&
+	    now >= _int(c.t, 0) && now - _int(c.t, 0) <= TTL)
+		return c;
+
+	let out = { t : now, ipv4 : null, ipv6 : null };
+	for (let u in [ 'https://ipv4.icanhazip.com', 'https://4.ipw.cn', 'https://api.ipify.org' ]) {
+		out.ipv4 = _egress_one(u, '4');
+		if (out.ipv4 != null) break;
+	}
+	for (let u in [ 'https://ipv6.icanhazip.com', 'https://6.ipw.cn', 'https://api64.ipify.org' ]) {
+		out.ipv6 = _egress_one(u, '6');
+		if (out.ipv6 != null) break;
+	}
+	try { writefile(CACHE, sprintf('%J', out)); } catch (e) { }
+	return out;
+}
+
 function device_netinfo() {
 	http.prepare_content('application/json; charset=UTF-8');
 	let st = null;
@@ -1310,11 +1352,17 @@ function device_netinfo() {
 	/* fe80:: 是链路本地，不能当出口地址 */
 	if (ipv6 != null && match(ipv6, /^fe[89ab][0-9a-f]:/i) != null)
 		ipv6 = null;
+	/* ipv4/ipv6 是 wwan0 上的接口地址（IPv4 通常是 CGNAT 私网）；
+	   egress_* 才是外部看到的源地址，面板的「出口地址」必须用后者 */
+	let eg = _egress();
 	http.write_json({
 		ok: true,
 		interface: ds.interface ?? 'wwan0',
 		ipv4: ds.ipv4 ?? null,
 		ipv6: ipv6,
+		egress_ipv4: eg.ipv4,
+		egress_ipv6: eg.ipv6,
+		egress_age: _int(eg.t, 0) > 0 ? time() - _int(eg.t, 0) : null,
 		apn: ds.network_apn ?? null,
 		operator: (st && st.operator) ?? null,
 		local: _ota_local()

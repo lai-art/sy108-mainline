@@ -101,3 +101,27 @@ git apply -p1        /path/to/002-sy108-usb3-lpm-disable.patch
 2. **`GDBGLTSSM` 不是状态名判据**：内核对该寄存器没有位域解析，外部工具给出的 `Recovery`/`SS.Inactive` 归类不可靠。硬判据是 `DSTS` 的 `USBLNKST`（bit[21:18]，U0=0）+ `link_state` 读数 + 行为指标。
 3. **`snps,usb3-u1u2-disable` 是死属性**：全树无任何解析代码，写了也不生效。已删除，不要重新引入。
 4. **Recovery 是启动系统，不是链路状态**：LTSSM 里的 `Recovery` 与本项目试启动回退的 Recovery 无关。
+
+## 6. 网络面板：出口地址与测速路径（2026-11-30）
+
+**现象**：移动网络 → 网络面板里，出口地址与设备蜂窝地址对不上，测速流量走电脑宽带。
+
+**根因（三条，互相独立）**：
+
+1. 面板是移植的 FlowLoss 前端，设备模式原本靠 `location.hostname` 匹配 `192.168.*` 才启用；一旦不匹配就静默退回浏览器直连测速节点，流量自然走电脑出口。
+2. 「出口地址」取的是 `wwan0` 的**接口地址**。移动网 IPv4 是 CGNAT 私网（真机 `10.235.70.195`），外部看到的源地址是运营商 NAT 之后的公网 IP（真机 `223.104.70.230`），两者本就不可能相等。
+3. 面板产物按固定文件名提交，重新构建后文件名不变（已出现同名的 `index-Df7mBekb.js`：设备 `134099` B / 仓库 `134110` B），浏览器会继续跑缓存里的旧面板——正是纯浏览器测速那一版。
+
+**改动**：
+
+- `udx_home.uc`：`device_netinfo` 新增 `egress_ipv4` / `egress_ipv6`，由设备本机 `curl --interface wwan0` 探测（`ipv4.icanhazip.com` → `4.ipw.cn` → `api.ipify.org` 逐级回退），结果缓存 60 秒；`ipv4`/`ipv6` 仍保留为接口地址。
+- `tools/patch-fl-panel.py`：对 `/fl` 产物做三件事——强制设备模式（去掉 hostname 判断）、出口地址优先用 `egress_*`、按内容重算资源哈希名；顺手删掉 index.html 里的 Clarity 统计脚本。**每次从 `.fl/src` 重新构建后都要跑一遍**。
+- `network.js`：iframe 改用 `/fl/?v=<时间戳>`。注意不能用 `/fl/index.html`——history 模式 SPA 会把它当未知路由渲染 404。
+
+**真机验证**（2026-11-30，`sy108-v2026.11.24-2-gd3e7e04`）：
+
+- `device_netinfo`：冷 1.6 s / 热 0.1 s，`egress_ipv4=223.104.70.230`（广东移动），`ipv4=10.235.70.195`。
+- 页内点「开始测速」：面板 11 s 显示 28.3 MB / 20 Mbps；同期 `/sys/class/net/wwan0/statistics/rx_bytes` 增长 40.5 MB，浏览器侧只有若干 204 探测，无测速节点下载。
+- 停止后 `udx.speedtest` `running=false`、`stop_reason=user`。
+
+**未改（需拍板）**：出口地址旁那个延迟仍是浏览器探测 `connectivitycheck.platform.hicloud.com` / `cp.cloudflare.com` 的 RTT，不是模组空口延迟；要改成设备侧延迟需要重写面板探针。另外关掉页面不会停止设备侧测速（实测遗留任务跑满 118 MB），需要加「无人轮询即停」的看门狗。
