@@ -777,8 +777,13 @@ function buildApn(status, initialApn) {
  * 说明：该面板是纯前端测速（浏览器直连节点），不走本机的 udx-speedtest 服务。
  */
 function burnPanel() {
+    /* 资源名按内容哈希（tools/patch-fl-panel.py），但 index.html 本身没有哈希：
+     * 带上时间戳强制回源，否则浏览器可能拿旧 HTML 指向已经不存在的旧 bundle，
+     * 或者继续跑上一版「浏览器侧测速」的页面。文档只有两 KB，代价可忽略。
+     * 路径必须是 /fl/ 而不是 /fl/index.html：面板是 history 模式的 SPA，
+     * /fl/index.html 会被路由当成未知路径渲染 404。 */
     var frame = E('iframe', {
-        src : '/fl/',
+        src : '/fl/?v=' + Date.now(),
         'class' : 'bn-frame',
         style : 'width:100%;height:calc(100vh - 148px);border:0;border-radius:12px;' +
                 'background:#0a0a0a;display:block'
