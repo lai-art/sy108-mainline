@@ -1355,6 +1355,16 @@ function device_netinfo() {
 	/* ipv4/ipv6 是 wwan0 上的接口地址（IPv4 通常是 CGNAT 私网）；
 	   egress_* 才是外部看到的源地址，面板的「出口地址」必须用后者 */
 	let eg = _egress();
+	/* 延时也必须是设备侧测的：面板原来用浏览器 fetch 计时（hicloud / cloudflare），
+	   量的是这台 PC 到公网的往返，跟模组空口没有关系 —— 同一个数字在宽带和蜂窝上
+	   看起来一样，等于没测。udx-deviced 已经用 ping -I wwan0 打 223.5.5.5 /
+	   2400:3200::1，30 秒一轮写 /run/udx-device-latency.json，这里直接复用它。
+	   采样落后于当前时刻（age）也一并给出，前端可以据此把旧值标灰。 */
+	let lat = null;
+	try { lat = ubus.call('udx', 'status')?.latency; } catch (e) { lat = null; }
+	let num = function (v, lo) {
+		return ((type(v) == 'int' || type(v) == 'double') && v >= lo) ? v : null;
+	};
 	http.write_json({
 		ok: true,
 		interface: ds.interface ?? 'wwan0',
@@ -1363,6 +1373,9 @@ function device_netinfo() {
 		egress_ipv4: eg.ipv4,
 		egress_ipv6: eg.ipv6,
 		egress_age: _int(eg.t, 0) > 0 ? time() - _int(eg.t, 0) : null,
+		lat_v4: num(lat?.ipv4_ms, 0),
+		lat_v6: num(lat?.ipv6_ms, 0),
+		lat_age: num(lat?.age_seconds, 0),
 		apn: ds.network_apn ?? null,
 		operator: (st && st.operator) ?? null,
 		local: _ota_local()
