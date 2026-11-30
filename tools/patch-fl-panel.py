@@ -15,13 +15,15 @@ only be changed in the built artifact:
    PDP address is CGNAT (e.g. 10.235.70.195), so it can never be the address the
    outside world sees.  Prefer the egress addresses the backend probes from the
    device itself through wwan0.
-3. Asset filenames must follow content.  A rebuild that keeps the old hashed
-   names (already happened: two different index-Df7mBekb.js, 134099 vs 134110
-   bytes) leaves browsers running the previous panel from cache - which is the
-   old browser-side speed test.
+3. Cached copies of the panel must never outlive a rebuild.  A rebuild that
+   keeps the old file names (already happened: two different
+   index-Df7mBekb.js, 134099 vs 134110 bytes) leaves the browser running the
+   previous panel - which was the browser-side speed test.  Cache keys are
+   content hashes appended as `?v=`, so file names stay stable.
 
 Run after any rebuild of .fl/src:  python tools/patch-fl-panel.py
-Idempotent: re-running on an already patched tree only re-hashes names.
+Idempotent: the hashes are computed over the key-less text, so a second run
+rewrites nothing.
 """
 import hashlib
 import os
@@ -30,7 +32,8 @@ import re
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", "packages/luci-app-udx/root/www/fl"))
 ASSET_DIRS = ("assets/js", "assets/css")
-NAME_RE = re.compile(r"^(?P<base>.+)-(?P<hash>[A-Za-z0-9_-]{8})(?P<ext>\.(?:js|css))$")
+KEYED_RE = re.compile(r"(?P<name>[A-Za-z0-9_.\-]+\.(?:js|css))\?v=[0-9a-f]{8}")
+REF_RE = re.compile(r"(?P<name>[A-Za-z0-9_.\-]+\.(?:js|css))(?:\?v=[0-9a-f]{8})?")
 
 
 def read(p):
@@ -47,13 +50,14 @@ def patch_logic(path):
     s = read(path)
     before = s
     # 1) device mode: drop the 192.168.* hostname gate
-    s = s.replace("&&/^192\\.168\\./.test(location.hostname)", "&&!0")
+    if "&&!0" not in s:
+        s = s.replace("&&/^192\\.168\\./.test(location.hostname)", "&&!0")
     # 2) egress address: prefer what the device itself reports as its public IP
-    s = s.replace("t?.ipv6||t?.ipv4", "t?.egress_ipv4||t?.egress_ipv6||t?.ipv6||t?.ipv4")
+    if "egress_ipv4" not in s:
+        s = s.replace("t?.ipv6||t?.ipv4", "t?.egress_ipv4||t?.egress_ipv6||t?.ipv6||t?.ipv4")
     if s != before:
         write(path, s)
         print("  logic patched:", os.path.relpath(path, ROOT))
-    return s != before
 
 
 def strip_analytics(path):
@@ -78,38 +82,30 @@ def main():
             if os.path.isfile(p):
                 assets.append(p)
 
-    for p in [html] + assets:
-        if p.endswith((".js", ".css")):
+    for p in assets:
+        if p.endswith(".js"):
             patch_logic(p)
 
-    # re-hash every hashed asset name from its current content
-    rename = {}
+    # hash the key-less text, otherwise the key would hash itself
+    keys = {}
     for p in assets:
-        fn = os.path.basename(p)
-        m = NAME_RE.match(fn)
-        if not m:
+        bare = KEYED_RE.sub(lambda m: m.group("name"), read(p))
+        keys[os.path.basename(p)] = hashlib.md5(bare.encode("utf-8")).hexdigest()[:8]
+
+    for p in [html] + assets:
+        if not p.endswith((".html", ".js", ".css")):
             continue
-        digest = hashlib.md5(open(p, "rb").read()).hexdigest()[:8]
-        new = "%s-%s%s" % (m.group("base"), digest, m.group("ext"))
-        if new != fn:
-            rename[fn] = new
+        s = read(p)
+        o = s
 
-    for old, new in rename.items():
-        d = "assets/js" if old.endswith(".js") else "assets/css"
-        os.replace(os.path.join(ROOT, d, old), os.path.join(ROOT, d, new))
-        print("  renamed:", old, "->", new)
+        def repl(m):
+            name = m.group("name")
+            return f"{name}?v={keys[name]}" if name in keys else m.group(0)
 
-    if rename:
-        targets = [html] + [os.path.join(ROOT, d, fn) for d in ASSET_DIRS
-                            for fn in os.listdir(os.path.join(ROOT, d))]
-        for p in targets:
-            s = read(p)
-            o = s
-            for old, new in rename.items():
-                s = s.replace(old, new)
-            if s != o:
-                write(p, s)
-                print("  refs updated:", os.path.relpath(p, ROOT))
+        s = REF_RE.sub(repl, s)
+        if s != o:
+            write(p, s)
+            print("  cache keys:", os.path.relpath(p, ROOT))
 
 
 if __name__ == "__main__":
