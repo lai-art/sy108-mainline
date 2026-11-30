@@ -20,6 +20,9 @@ only be changed in the built artifact:
    index-Df7mBekb.js, 134099 vs 134110 bytes) leaves the browser running the
    previous panel - which was the browser-side speed test.  Cache keys are
    content hashes appended as `?v=`, so file names stay stable.
+4. The latency next to 出口地址 was a browser fetch timed with Date.now(), so it
+   measured the PC's round trip to hicloud.  Take the device-side sample from
+   device_netinfo (udx-deviced pings 223.5.5.5 / 2400:3200::1 over wwan0).
 
 Run after any rebuild of .fl/src:  python tools/patch-fl-panel.py
 Idempotent: the hashes are computed over the key-less text, so a second run
@@ -41,6 +44,23 @@ def read(p):
         return f.read()
 
 
+# The 国内-row latency probe is an anonymous async function in the bundle:
+#   async function O(){ if(g.value) try{ ...fetch(hicloud)... }catch{...} _.push(...) }
+# Match it through to its own reschedule call so the whole body can be swapped.
+HICLOUD_RE = re.compile(r"async function O\(\)\{.*?setTimeout\(O,1e3\)\)\}", re.S)
+HICLOUD_NEW = (
+    "async function O(){if(g.value)try{"
+    "let e=await(await fetch(`/cgi-bin/luci/admin/fancontrol/device_netinfo`,"
+    "{cache:`no-store`})).json(),"
+    "p=String(e&&(e.egress_ipv4||e.egress_ipv6||e.ipv6||e.ipv4)||``),"
+    "t=Number(e&&(p.indexOf(`:`)>=0?e.lat_v6:e.lat_v4));"
+    "t>0&&isFinite(t)?(u.value={ms:Math.round(t),level:y(t)},o.setLocalLatency(t)):"
+    "(u.value={ms:`-`,level:``},o.setLocalLatency(0))}"
+    "catch{u.value={ms:`-`,level:``},o.setLocalLatency(0)}"
+    "_.push(window.setTimeout(O,3e4))}"
+)
+
+
 def write(p, s):
     with open(p, "w", encoding="utf-8", newline="") as f:
         f.write(s)
@@ -55,6 +75,12 @@ def patch_logic(path):
     # 2) egress address: prefer what the device itself reports as its public IP
     if "egress_ipv4" not in s:
         s = s.replace("t?.ipv6||t?.ipv4", "t?.egress_ipv4||t?.egress_ipv6||t?.ipv6||t?.ipv4")
+    # 3) 国内 row latency: the panel timed a browser fetch to hicloud, which is the
+    #    PC's round trip, not the module's.  On SY108 that number is identical on
+    #    broadband and on cellular, so it measures nothing.  Read the device-side
+    #    sample instead (udx-deviced pings 223.5.5.5 / 2400:3200::1 over wwan0).
+    if "connectivitycheck.platform.hicloud.com" in s:
+        s = HICLOUD_RE.sub(lambda m: HICLOUD_NEW, s, count=1)
     if s != before:
         write(path, s)
         print("  logic patched:", os.path.relpath(path, ROOT))

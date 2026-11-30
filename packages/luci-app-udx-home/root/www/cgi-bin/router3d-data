@@ -164,6 +164,45 @@ LANIP=$(ip -4 -o addr show dev br-usb scope global 2>/dev/null | sed -n 's/.* in
 LANPFX=$(ip -4 -o addr show dev br-usb scope global 2>/dev/null | sed -n 's/.* inet [^ ]*\/\([0-9]*\).*/\1/p' | head -1)
 WANGW=$(ip -4 route show default 2>/dev/null | sed -n 's/.*via \([^ ]*\).*/\1/p' | head -1)
 
+# --- latency (设备侧 IPv4/IPv6, 来自 udx-deviced) ---------------------------
+# 首页「接口与外设」那张卡原来显示 WAN/LAN 速率，SY108 没有以太网 PHY，两个口
+# 的 /sys/class/net/*/speed 恒为 -1，界面上就是 WAN -1M / LAN -1M。改成设备侧
+# 延时（与「数据看板」同一份数据）。
+#
+# 不在这里 ping：本脚本每 1.8 秒被轮询一次，阻塞的网络探测会把整页拖慢。
+# udx-deviced 已经用 ping -I wwan0 打 223.5.5.5 / 2400:3200::1，30 秒一轮写
+# /run/udx-device-latency.json，这里只读结果。
+#
+# 采样只有在有人调 udx.status 时才会推进（数据看板会调，首页不会），所以过期时
+# 在后台补一次 —— 30 秒内只补一次，且全程重定向，不占 CGI 的输出管道。
+LATF=/run/udx-device-latency.json
+LATV4=-1; LATV6=-1; LATAT=0
+if [ -r "$LATF" ]; then
+	LATV4=$(sed -n 's/.*"ipv4_ms":\([0-9][0-9.]*\).*/\1/p' "$LATF" 2>/dev/null)
+	LATV6=$(sed -n 's/.*"ipv6_ms":\([0-9][0-9.]*\).*/\1/p' "$LATF" 2>/dev/null)
+	LATAT=$(sed -n 's/.*"at":\([0-9][0-9]*\).*/\1/p' "$LATF" 2>/dev/null)
+fi
+# "ipv4_ms":null（探测失败）时 sed 不出东西，保持 -1
+for _v in LATV4 LATV6; do
+	eval "x=\$$_v"
+	case "$x" in ''|*[!0-9.]*) x=-1;; *) x=${x%%.*};; esac
+	eval "$_v=$x"
+done
+is_num "$LATAT" || LATAT=0
+NOW=$(date +%s 2>/dev/null); is_num "$NOW" || NOW=0
+# 超过 10 分钟没有新采样（蜂窝断了 / udx 没在跑）就别再拿旧数字充数
+if [ "$NOW" -gt 0 ] && [ $(( NOW - LATAT )) -ge 600 ]; then
+	LATV4=-1; LATV6=-1
+fi
+if [ "$NOW" -gt 0 ] && { [ "$LATAT" -le 0 ] || [ $(( NOW - LATAT )) -ge 60 ]; }; then
+	KICK=/tmp/.r3d-lat-kick
+	LAST=$(rd "$KICK"); is_num "$LAST" || LAST=0
+	if [ $(( NOW - LAST )) -ge 30 ]; then
+		printf '%s' "$NOW" > "$KICK"
+		( ubus call udx status >/dev/null 2>&1 ) >/dev/null 2>&1 </dev/null &
+	fi
+fi
+
 # --- wan traffic (累计收发字节) --------------------------------------------
 WD=${TRDEV:-wwan0}
 WRX=$(rd "/sys/class/net/$WD/statistics/rx_bytes"); is_num "$WRX" || WRX=0
@@ -234,7 +273,7 @@ APLAY='null'
 KERNEL=$(uname -r 2>/dev/null)
 [ -n "$KERNEL" ] || KERNEL="--"
 
-printf '{"model":"%s","board":"%s","fw":"%s","kernel":"%s","uptime":%s,"cpu":{"load1":%s,"ncpu":%s},"mem":{"total":%s,"avail":%s},"temp":%s,"storage":{"total":%s,"used":%s},"clients":%s,"conns":%s,"wan_ip":"%s","wan_pfx":%s,"lan_ip":"%s","lan_pfx":%s,"wan_rx":%s,"wan_tx":%s,"ports":[%s],"usb":[%s],"egress":{"dev":"%s","kind":"%s","gw":"%s"},"wan_proto":"%s","wan_addr":"%s","modem":{"present":%s,"modconf":"%s","sim_sel":"%s","csq":%s},"wifi":%s,"wlb":%s,"aplay":%s}\n' \
+printf '{"model":"%s","board":"%s","fw":"%s","kernel":"%s","uptime":%s,"cpu":{"load1":%s,"ncpu":%s},"mem":{"total":%s,"avail":%s},"temp":%s,"storage":{"total":%s,"used":%s},"clients":%s,"conns":%s,"wan_ip":"%s","wan_pfx":%s,"lan_ip":"%s","lan_pfx":%s,"wan_rx":%s,"wan_tx":%s,"ports":[%s],"usb":[%s],"egress":{"dev":"%s","kind":"%s","gw":"%s"},"wan_proto":"%s","wan_addr":"%s","modem":{"present":%s,"modconf":"%s","sim_sel":"%s","csq":%s},"wifi":%s,"wlb":%s,"aplay":%s,"lat":{"v4":%s,"v6":%s,"at":%s}}\n' \
 	"$(json_str "$MODEL")" "$(json_str "$BOARD")" "$(json_str "$FW")" "$(json_str "$KERNEL")" "$UPTIME" \
 	"$LOAD1" "$NCPU" "$MEM_TOTAL" "$MEM_AVAIL" "$TEMP" "$STOR_TOTAL" "$STOR_USED" \
 	"$CLIENTS" 0 \
@@ -242,4 +281,4 @@ printf '{"model":"%s","board":"%s","fw":"%s","kernel":"%s","uptime":%s,"cpu":{"l
 	"$port_json" "$usb_json" \
 	"$(json_str "$TRDEV")" "$EGK" "$(json_str "$WANGW")" "$WANPROTO" "$(json_str "$WANADDR")" \
 	"$HASMOD" "" "" 99 \
-	"$WIFI_JSON" "$WLB_JSON" "$APLAY"
+	"$WIFI_JSON" "$WLB_JSON" "$APLAY" "$LATV4" "$LATV6" "$LATAT"

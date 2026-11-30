@@ -229,8 +229,15 @@ const sw=document.getElementById('fan-slider-wrap');if(sw&&mode!=='无极'){sw.s
     return hs(esc(m?m[1]+' '+m[3]:(fw||'--')),'<span class="po-s">'+esc(mdl)+(d.kernel?' · Linux '+esc(d.kernel):'')+'</span>'+
      (sp!=null?'<span class="po-s">存储 '+fmtKB(s.used)+' / '+fmtKB(s.total)+' · '+sp+'%</span>':''));}},
   {id:'port',t:'接口与外设 · PORTS',ok:function(d){return Array.isArray(d.ports)||Array.isArray(d.usb);},html:function(d){
-    var ps=(d.ports||[]).slice(0,4),us=(Array.isArray(d.usb)?d.usb:[]).filter(function(u){return u.type!=='hub';}),h='';
-    ps.forEach(function(p){var up=+p.carrier?1:0,sp=+p.speed||0;h+='<span class="po-pp'+(up?' up':'')+'">'+esc(p.role==='WAN'?'WAN':(p.name||'LAN'))+'<small>'+(up?(sp>=1000?(sp/1000)+'G':sp?sp+'M':'已连接'):'未连接')+'</small></span>';});
+    var ps=(d.ports||[]).slice(0,4),us=(Array.isArray(d.usb)?d.usb:[]).filter(function(u){return u.type!=='hub';}),h='',real=0;
+    ps.forEach(function(p){var up=+p.carrier?1:0,sp=+p.speed||0;if(sp>0)real=1;h+='<span class="po-pp'+(up?' up':'')+'">'+esc(p.role==='WAN'?'WAN':(p.name||'LAN'))+'<small>'+(up?(sp>=1000?(sp/1000)+'G':sp?sp+'M':'已连接'):'未连接')+'</small></span>';});
+    /* SY108 没有以太网 PHY: wwan0 / br-usb 的 speed 恒为 -1, 上面那句只会渲染成
+       WAN -1M / LAN -1M —— 两个错误值。这种情况下改显示设备侧延时 (router3d-data
+       的 lat, 来自 udx-deviced 每 30 秒一轮的 ping 采样, 与「数据看板」同源),
+       空值显示 --, 不编数字。真接了以太网 (wifi-host 分支) 时 speed>0, 仍显示速率。 */
+    if(!real){var L=d.lat||{},f=function(v){v=+v;return v>0?v+'ms':'--';};
+      h='<span class="po-pp'+(L.v4>0?' up':'')+'">IPv4<small>'+f(L.v4)+'</small></span>'+
+        '<span class="po-pp'+(L.v6>0?' up':'')+'">IPv6<small>'+f(L.v6)+'</small></span>';}
     return '<b class="po-h">'+(h||'网口')+'</b><i class="po-ru"></i>'+
      '<span class="po-s">USB '+(us.length?esc((us[0].name||us[0].type||'设备')+(us.length>1?' 等 '+us.length+' 台':'')):'未接入')+'</span>';}}
  ];

@@ -125,3 +125,35 @@ git apply -p1        /path/to/002-sy108-usb3-lpm-disable.patch
 - 停止后 `udx.speedtest` `running=false`、`stop_reason=user`。
 
 **未改（需拍板）**：出口地址旁那个延迟仍是浏览器探测 `connectivitycheck.platform.hicloud.com` / `cp.cloudflare.com` 的 RTT，不是模组空口延迟；要改成设备侧延迟需要重写面板探针。另外关掉页面不会停止设备侧测速（实测遗留任务跑满 118 MB），需要加「无人轮询即停」的看门狗。
+
+## 7. 首页「接口与外设」与面板延时改成设备侧（2026-11-30）
+
+**现象**：首页那张卡片显示 `WAN -1M / LAN -1M`；网络面板出口地址旁的延迟是浏览器测的。
+
+**根因**：
+
+1. SY108 没有以太网 PHY，`wwan0` / `br-usb` 的 `/sys/class/net/*/speed` 恒为 -1，
+   前端 `sp? sp+'M' : '已连接'` 把 -1 当有效值渲染成 `-1M`。
+2. 面板的「国内」延迟是 `fetch(hicloud/generate_204)` 的 `Date.now()` 差值 ——
+   量的是这台 PC 到公网的往返。同一个数字在宽带和蜂窝上一样，等于没测。
+
+**改动**：
+
+- `router3d-data`：新增 `lat:{v4,v6,at}`，直接读 `udx-deviced` 的采样文件
+  `/run/udx-device-latency.json`（`ping -I wwan0 223.5.5.5 / 2400:3200::1`，30 秒一轮），
+  不在 1.8 秒轮询路径上做网络探测。采样超过 60 秒没更新时后台补一次
+  `ubus call udx status`（30 秒内最多一次）；超过 10 分钟没有新采样就退回 -1，
+  不拿旧数字充数。
+- `mwrt-home.js`：该卡片在没有真实链路速率（speed<=0）时改显示 IPv4/IPv6 延时；
+  真接了以太网（wifi-host 分支）仍显示速率。
+- `udx_home.uc` 的 `device_netinfo`：新增 `lat_v4/lat_v6/lat_age`，取自 `udx.status` 的
+  `latency`，NaN 一律转 null。
+- `tools/patch-fl-panel.py`：第 4 条补丁 —— 把面板里那段浏览器计时换成读
+  `device_netinfo` 的设备侧采样（按出口地址族选 v4/v6），轮询 1 秒改成 30 秒。
+
+**验证**（2026-11-30，`sy108-v2026.11.24-2-gd3e7e04`）：
+
+- `router3d-data` → `"lat":{"v4":38,"v6":25,"at":1796003777}`。
+- `device_netinfo` → `lat_v4=50.752 / lat_v6=33.399`，`egress_ipv4=223.104.70.238`。
+- 首页卡片渲染成 `IPv4 50ms / IPv6 33ms`（截图 `home_port.png`）。
+- 网络面板「国内」行显示 `51 ms`，与 `lat_v4` 四舍五入一致，不再是浏览器 RTT。
