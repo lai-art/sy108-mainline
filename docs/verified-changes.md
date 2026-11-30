@@ -115,7 +115,7 @@ git apply -p1        /path/to/002-sy108-usb3-lpm-disable.patch
 **改动**：
 
 - `udx_home.uc`：`device_netinfo` 新增 `egress_ipv4` / `egress_ipv6`，由设备本机 `curl --interface wwan0` 探测（`ipv4.icanhazip.com` → `4.ipw.cn` → `api.ipify.org` 逐级回退），结果缓存 60 秒；`ipv4`/`ipv6` 仍保留为接口地址。
-- `tools/patch-fl-panel.py`：对 `/fl` 产物做三件事——强制设备模式（去掉 hostname 判断）、出口地址优先用 `egress_*`、按内容重算资源哈希名；顺手删掉 index.html 里的 Clarity 统计脚本。**每次从 `.fl/src` 重新构建后都要跑一遍**。
+- `tools/patch-fl-panel.py`：对 `/fl` 产物做三件事——强制设备模式（去掉 hostname 判断）、出口地址优先用 `egress_*`、给资源引用加内容哈希查询串（`?v=<md5>`，文件名不变）；顺手删掉 index.html 里的 Clarity 统计脚本。**每次从 `.fl/src` 重新构建后都要跑一遍**。
 - `network.js`：iframe 改用 `/fl/?v=<时间戳>`。注意不能用 `/fl/index.html`——history 模式 SPA 会把它当未知路由渲染 404。
 
 **真机验证**（2026-11-30，`sy108-v2026.11.24-2-gd3e7e04`）：
