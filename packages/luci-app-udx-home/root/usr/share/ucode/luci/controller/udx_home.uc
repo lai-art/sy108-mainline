@@ -1461,10 +1461,15 @@ function _probe_kv(path) {
 function _probe_one(dir, id) {
 	let raw = _probe_kv(dir + '/' + id);
 	if (raw.rc == null) return null;
-	/* curl -w 给的是秒（0.030123），前端要毫秒；四舍五入到整数，0 保持 0 */
+	/* curl -w 给的是秒（0.030123），前端要毫秒。
+	 * 取整后不许落到 0：走了这一段就一定 >0，只是可能不足 1ms（DNS 命中 dnsmasq
+	 * 缓存时实测 0.08ms）。留成 0 的话，"0" 就同时表示"很快"和"没有这一段"
+	 * （cf 直连 IP 本来就没有 DNS），排查时看不出区别。所以 0 只留给没数据。 */
 	let ms = function (v) {
 		let n = +v;
-		return ((n == n) && n > 0) ? int(n * 1000 + 0.5) : 0;
+		if (!(n == n) || n <= 0) return 0;
+		let r = int(n * 1000 + 0.5);
+		return (r < 1) ? 1 : r;
 	};
 	let rc = _int(raw.rc, -1), code = _int(raw.code, 0);
 	/* 判定「可达」的口径：curl 成功且拿到了 HTTP 状态码。
@@ -2242,13 +2247,16 @@ function lan_host_add() {
 		return;
 	}
 
-	/* 网段校验：绑一个不在 br-usb 网段里的地址，dnsmasq 会照收但永远发不出去 */
+	/* 网段校验：绑一个不在 br-usb 网段里的地址，dnsmasq 会照收但永远发不出去。
+	   比较的是「网段号」= 地址右移 (32-nb) 位。
+	   别写成 0x100000000 / (1 << (32-nb)) —— 那是倒过来的（nb=24 时等于 2^24，
+	   变成拿 /8 的步长去除，192.168.10.5 与 192.168.9.1 会被判成同一网段）。 */
 	let la = _lan_addr();
 	let nb = _mask_bits(la.netmask);
 	let n_lan = _ipv4_n(la.ipaddr);
 	if (nb >= 8 && nb <= 30 && n_lan != null) {
-		let k = 0x100000000 / (1 << (32 - nb));   /* 2^nb */
-		if (int(n_ip / k) != int(n_lan / k)) {
+		let sh = 32 - nb;
+		if ((n_ip >> sh) != (n_lan >> sh)) {
 			http.write_json({ ok: false, error: sprintf('这个地址不在当前局域网（%s/%d）里', la.ipaddr, nb) });
 			return;
 		}
