@@ -11,16 +11,6 @@ var BRANDS = {
     china_telecom : 'China Telecom',
     china_broadnet : 'China Broadnet'
 };
-var STATE_LABEL = {
-    pdp_active : {text : 'Connected', tone : 'ok'},
-    idle : {text : 'Disconnected', tone : 'neutral'},
-    uncertain : {text : 'Status uncertain', tone : 'warn'},
-    waiting_sim : {text : 'Waiting for SIM', tone : 'warn'},
-    waiting_radio : {text : 'Waiting for radio', tone : 'warn'},
-    waiting_registration : {text : 'Searching for network', tone : 'warn'},
-    waiting_attachment : {text : 'Waiting for packet attachment', tone : 'warn'},
-    connecting : {text : 'Connecting', tone : 'warn'}
-};
 var SIM_STATE = {
     READY : {text : 'Ready', tone : 'ok'},
     REFRESHING : {text : 'Reading', tone : 'warn'}
@@ -64,6 +54,55 @@ return view.extend({
                                                                         : _('5G NR');
             return (cell.rat === 'lte') ? _('4G LTE') : String(cell.rat).toUpperCase();
         }
+        /* Signal ring: an SVG gauge drawn with udx.svgEl (SVG namespace) so it
+         * paints correctly. The arc is a stroked <circle> whose dash is set to
+         * score/100 of the circumference; the centre holds the RSRP value and
+         * level. Everything is styled through CSS custom properties so the two
+         * themes (light / dark) drive the colours and no literal is hardcoded. */
+        function buildSignalRing() {
+            var R = 78, C = 2 * Math.PI * R, GAP = 20;
+            var cx = 96, cy = 96;
+            var track = udx.svgEl('circle',
+                { cx : cx, cy : cy, r : R, class : 'udx-ring-track',
+                  'stroke-width' : 14, fill : 'none' });
+            var arc = udx.svgEl('circle',
+                { cx : cx, cy : cy, r : R, class : 'udx-ring-arc',
+                  'stroke-width' : 14, fill : 'none',
+                  'stroke-linecap' : 'round',
+                  'stroke-dasharray' : '0 ' + C,
+                  'stroke-dashoffset' : C * 0.25,
+                  transform : 'rotate(-90 ' + cx + ' ' + cy + ')' });
+            var value = E('span', {class : 'udx-ring-value'}, '—');
+            var unit = E('span', {class : 'udx-ring-unit'}, 'dBm');
+            var level = E('span', {class : 'udx-ring-level'}, '');
+            var sub = E('span', {class : 'udx-ring-sub'}, 'RSRP');
+            var svg = udx.svgEl('svg',
+                { viewBox : '0 0 192 192', class : 'udx-ring-svg', role : 'img' },
+                track, arc);
+            var node = E('div', {class : 'udx-ring'}, [
+                svg,
+                E('div', {class : 'udx-ring-center'}, [
+                    E('div', {class : 'udx-ring-val'}, [ value, unit ]),
+                    level, sub
+                ])
+            ]);
+            return {
+                node : node,
+                set : function(score, text, levelText, levelColor) {
+                    var s = Math.max(0, Math.min(100, Number(score) || 0));
+                    var len = C * s / 100;
+                    /* Cap a full ring at slightly less than 360° so the rounded
+                     * caps don't overlap into a solid circle. */
+                    if (s >= 99.5)
+                        len = C - GAP;
+                    arc.setAttribute('stroke-dasharray', len + ' ' + C);
+                    arc.style.stroke = levelColor || 'var(--udx-ring-ok)';
+                    value.textContent = (text === null || text === undefined) ? '—' : String(text);
+                    level.textContent = levelText || '';
+                    level.style.color = levelColor || '';
+                }
+            };
+        }
         function ipv6List(d) {
             var list = (d.cellular_kernel || {}).ipv6_global_addresses || [];
             return list.map(function(x) {
@@ -86,12 +125,6 @@ return view.extend({
             if (cellular.state === 'pdp_active' && wan.uptime !== undefined && wan.uptime !== null)
                 return Number(wan.uptime);
             return null;
-        }
-        function identifyAge(d) {
-            var cellular = c(d), now = cellular.uptime, at = cellular.modem_info_uptime;
-            if (now === undefined || now === null || at === undefined || at === null)
-                return null;
-            return Math.max(0, Number(now) - Number(at));
         }
         /* A pill coloured by an arbitrary signal colour rather than by a token. */
         function setSignalPill(node, quality, fallback) {
@@ -156,76 +189,61 @@ return view.extend({
             return {text : _('Not available'), tone : null, reason : reason};
         }
 
-        /* ---------------- card 1: signal ---------------- */
-        var signal = udx.card(_('Signal'));
-        var signalMain = udx.main('dBm'), signalBar = udx.bar();
-        var rsrq = udx.row('RSRQ'), sinr = udx.row('SINR');
-        signal.body.appendChild(signalMain.node);
-        signal.body.appendChild(signalBar.node);
-        signal.body.appendChild(rsrq.node);
-        signal.body.appendChild(sinr.node);
+        /* ---------------- card 1: signal ring (hero hub) ----------------
+         * A round gauge is the focal point. Around it sit three dense panels:
+         *   left  — identity / connection (carrier, RAT, SIM, APN, IMEI)
+         *   right — performance (throughput, temperature, QoS class, RAM)
+         *   below — two metric strips (RF params, then addressing / latency /
+         *           session / device). This folds network / sim / data / rate /
+         *           thermal cards into one hero; disk space stays its own card. */
+        var ring = buildSignalRing();
 
-        /* ---------------- card 2: network ---------------- */
-        var network = udx.card(_('Network'));
-        var operator = udx.main();
-        var band = udx.row(_('Band / bandwidth')), pci = udx.row(_('PCI / ARFCN'));
-        network.body.appendChild(operator.node);
-        network.body.appendChild(band.node);
-        network.body.appendChild(pci.node);
+        /* Left panel: connection / identity (key-value rows). */
+        var lOperator = udx.row(_('Carrier'));
+        var lRat = udx.row(_('Network mode'));
+        var lSim = udx.row(_('SIM'));
+        var lApn = udx.row(_('APN'));
+        var lImei = udx.row('IMEI');
+        var lImsi = udx.row('IMSI');
+        var blockLeft = E('div', {class : 'udx-ring-panel'},
+            [ lOperator.node, lRat.node, lSim.node, lApn.node, lImei.node, lImsi.node ]);
 
-        /* ---------------- card 3: SIM ---------------- */
-        var sim = udx.card(_('SIM'));
-        var simMain = udx.main();
-        var iccid = udx.row('ICCID'), identified = udx.row(_('Last identified'));
-        sim.body.appendChild(simMain.node);
-        sim.body.appendChild(iccid.node);
-        sim.body.appendChild(identified.node);
+        /* Right panel: performance / system (key-value rows). */
+        var rDown = udx.row('↓ ' + _('Downlink'));
+        var rUp = udx.row('↑ ' + _('Uplink'));
+        var rTemp = udx.row(_('Temperature'));
+        var rQci = udx.row(_('QoS class'));
+        var rRam = udx.row(_('RAM used'));
+        var rCpu = udx.row(_('CPU'));
+        var blockRight = E('div', {class : 'udx-ring-panel'},
+            [ rDown.node, rUp.node, rTemp.node, rQci.node, rRam.node, rCpu.node ]);
 
-        /* ---------------- card 4: data ---------------- */
-        var data = udx.card(_('Data'));
-        var uptime = udx.main();
-        var ipv4 = udx.row('IPv4'), ipv6 = udx.row('IPv6');
-        data.body.appendChild(uptime.node);
-        data.body.appendChild(ipv4.node);
-        data.body.appendChild(ipv6.node);
+        /* Bottom strip #1: RF / cell params. */
+        var ringRsrq = udx.row('RSRQ'), ringSinr = udx.row('SINR');
+        var ringBand = udx.row(_('Band')), ringPci = udx.row(_('PCI / ARFCN'));
+        var ringCell = udx.row(_('TAC / Cell'));
+        var metricStrip1 = E('div', {class : 'udx-hub-strip'},
+            [ ringRsrq.node, ringSinr.node, ringBand.node, ringPci.node, ringCell.node ]);
 
-        /* ---------------- card 5: rate and class ---------------- */
-        var rate = udx.card(_('Rate and class'));
-        var down = udx.main('Mbps'), up = udx.main('Mbps');
-        var downBox = E('div', {}, [ E('div', {class : 'udx-lb'}, '↓ ' + _('Downlink')),
-                                     down.node ]);
-        var upBox = E('div', {}, [ E('div', {class : 'udx-lb'}, '↑ ' + _('Uplink')), up.node ]);
-        var classLine = E('div', {class : 'udx-note',
-                                  style : 'font-size:11.5px;margin:3px 0 7px;padding-bottom:7px;' +
-                                          'border-bottom:1px solid var(--udx-line);opacity:1'});
-        var mbr = udx.row(_('MBR peak up / down'));
-        var ping4 = udx.row(_('IPv4 latency')), ping6 = udx.row(_('IPv6 latency'));
-        /* A permanently missing `ping` is not a fault of the network and not a
-         * temporary state, so it needs one plain visible sentence — the row
-         * value alone would leave the user guessing why it says nothing. */
-        var latencyNote = E('div', {class : 'udx-note'});
-        rate.body.appendChild(E('div', {class : 'udx-sp'}, [ downBox, upBox ]));
-        rate.body.appendChild(classLine);
-        rate.body.appendChild(mbr.node);
-        rate.body.appendChild(ping4.node);
-        rate.body.appendChild(ping6.node);
-        rate.body.appendChild(latencyNote);
-        /* The device can only read the value the network granted. Labelling it
-         * "plan rate" would send users to their carrier page to compare. */
-        rate.body.appendChild(E('div', {class : 'udx-note'},
-                                _('Session-AMBR granted by the network. It usually equals the plan rate and shows the throttled value once throttling applies.')));
+        /* Bottom strip #2: addressing / latency / session / device. */
+        var ringIp4 = udx.row('IPv4'), ringIp6 = udx.row('IPv6');
+        var ringDns = udx.row('DNS');
+        var ringLat4 = udx.row(_('Ping v4')), ringLat6 = udx.row(_('Ping v6'));
+        var ringSession = udx.row(_('Session')), ringDevice = udx.row(_('Device'));
+        var metricStrip2 = E('div', {class : 'udx-hub-strip udx-hub-strip-2'},
+            [ ringIp4.node, ringIp6.node, ringDns.node, ringLat4.node, ringLat6.node,
+              ringSession.node, ringDevice.node ]);
 
-        /* ---------------- card 6: temperature ---------------- */
-        var thermal = udx.card(_('Device temperature'));
-        var thermalMain = udx.main('℃'), thermalBar = udx.bar();
-        var socRow = udx.row(_('SoC')), modemRow = udx.row(_('Baseband'));
-        thermal.body.appendChild(thermalMain.node);
-        thermal.body.appendChild(thermalBar.node);
-        thermal.body.appendChild(socRow.node);
-        thermal.body.appendChild(modemRow.node);
+        var signal = udx.card(_('Signal'), {wide : true});
+        signal.node.classList.add('udx-ring-card');
+        signal.body.appendChild(E('div', {class : 'udx-ring-cell'},
+            [ blockLeft, ring.node, blockRight ]));
+        signal.body.appendChild(metricStrip1);
+        signal.body.appendChild(metricStrip2);
 
-        /* ---------------- card 7: storage (wide) ---------------- */
+        /* ---------------- card 2: storage (wide, horizontal) ---------------- */
         var storage = udx.card(_('Disk space'), {wide : true});
+        storage.node.classList.add('udx-disk-card');
 
         /* ---------------- recent events + actions ---------------- */
         var events = udx.panel(_('Recent events'), _('Last 20, this session only'));
@@ -251,15 +269,6 @@ return view.extend({
 
         var banner = udx.banner();
 
-        function sensorValue(d, names) {
-            var rows = d.thermal || [], found = [];
-            rows.forEach(function(r) {
-                if (names.indexOf(r.name) >= 0 && r.temperature_c !== null &&
-                    r.temperature_c !== undefined)
-                    found.push(Number(r.temperature_c));
-            });
-            return found.length ? Math.max.apply(null, found) : null;
-        }
         function storageRows(d) {
             var rows = (d.storage || []).slice();
             rows.sort(function(a, b) {
@@ -320,141 +329,114 @@ return view.extend({
 
             paintBanner(d);
 
-            /* ---- 1 signal ---- */
+            /* ---- 1 signal ring hub ---- */
             var quality = udx.signalQuality('rsrp', cell.rsrp);
             setSignalPill(signal.badge, quality, live ? _('Not available') : _('Searching'));
-            signalMain.set(quality ? String(cell.rsrp) : (live ? _('Not available')
-                                                               : _('Searching')),
-                           {unit : quality ? 'dBm' : ''});
-            signalBar.set(quality ? quality.score : 0, 'neutral');
+            var rq = udx.signalQuality('rsrq', cell.rsrq),
+                sq = udx.signalQuality('sinr', cell.sinr);
             if (quality) {
-                signalBar.fill.style.background = quality.color;
-                var rq = udx.signalQuality('rsrq', cell.rsrq),
-                    sq = udx.signalQuality('sinr', cell.sinr);
-                rsrq.set((cell.rsrq === undefined || cell.rsrq === null)
-                             ? _('Not available')
-                             : String(cell.rsrq) + ' dB');
-                rsrq.value.style.color = rq ? rq.color : '';
-                sinr.set((cell.sinr === undefined || cell.sinr === null)
-                             ? _('Not available')
-                             : String(cell.sinr) + ' dB');
-                sinr.value.style.color = sq ? sq.color : '';
+                ring.set(quality.score, String(cell.rsrp), _(quality.label), quality.color);
             }
             else {
-                rsrq.set(_('Not available'));
-                sinr.set(_('Not available'));
+                ring.set(0, live ? _('Not available') : _('Searching'),
+                         live ? _('Not available') : _('Searching'), null);
             }
 
-            /* ---- 2 network ---- */
+            /* Left panel: carrier + RAT + SIM + APN + IMEI + IMSI. */
             var op = operatorText(d), rat = ratText(d);
-            network.setBadge(rat || (live ? _('Unknown') : _('Searching')),
-                             rat ? 'teal' : 'neutral');
-            operator.set(op || (live ? _('Unknown') : _('Searching')));
-            var bandwidth = (cell.bandwidth_mhz === undefined || cell.bandwidth_mhz === null)
-                                ? null
-                                : cell.bandwidth_mhz + ' MHz';
-            band.set([ cell.band || cell.band_candidates, bandwidth ]
-                         .filter(function(x) {
-                             return x !== null && x !== undefined && x !== '';
-                         }).join(' · ') ||
-                     _('Not available'));
-            pci.set([ (cell.pci === undefined || cell.pci === null) ? null : 'PCI ' + cell.pci,
-                      (cell.arfcn === undefined || cell.arfcn === null) ? null
-                                                                       : 'ARFCN ' + cell.arfcn ]
-                        .filter(Boolean).join(' · ') ||
-                    _('Not available'));
-
-            /* ---- 3 SIM ---- */
+            lOperator.set(op || (live ? _('Unknown') : _('Searching')));
+            lRat.set(rat || _('Not available'));
             var physical = cellular.physical_sim || {}, slot = physical.slot;
             var simInfo = SIM_STATE[simState] || {text : simState, tone : 'bad'};
-            sim.setBadge(simState ? _(simInfo.text) : _('No card'), simInfo.tone);
-            if (slot === undefined || slot === null) {
-                simMain.set(_('No card detected'), {tone : 'bad'});
-                iccid.set(_('Not available'));
-                identified.set(_('Not available'));
-            }
-            else {
-                simMain.set('SIM ' + (slot + 1));
-                iccid.set(simState === 'READY' ? (udx.reveal(cellular.iccid) || _('Not available'))
-                                               : _('Not available'));
-                var age = identifyAge(d);
-                identified.set(simState === 'READY'
-                                   ? (udx.ageText(age) || _('Not available'))
-                                   : _('Not available'));
-            }
+            lSim.set((slot === undefined || slot === null)
+                         ? (simState ? _(simInfo.text) : _('No card'))
+                         : 'SIM ' + (slot + 1) + ' · ' + (simState ? _(simInfo.text) : ''));
+            lSim.value.style.color = simState === 'READY' ? udx.tone('ok').fg : '';
+            var session = cellular.data_session || {};
+            lApn.set(session.network_apn || session.apn || _('Not available'));
+            lImei.set(cellular.imei || _('Not available'));
+            lImsi.set(cellular.imsi || _('Not available'));
 
-            /* ---- 4 data ---- */
-            var label = STATE_LABEL[cellular.state] || {text : cellular.state, tone : 'neutral'};
-            data.setBadge(label.text ? _(label.text) : _('Unknown'), label.tone);
-            uptime.set(udx.durationText(sessionUptime(d)));
-            var addresses = ipv6List(d);
-            ipv4.set((cellular.data_session || {}).ipv4 || _('Not available'));
-            ipv6.set(addresses.length ? addresses[0] : _('Not available'));
-
-            /* ---- 5 rate and class ---- */
-            var qos = cellular.qos || {}, info = udx.qciInfo(qos.qci, qos.kind);
-            rate.setBadge(info.badge, info.tone);
-            down.set(udx.rateText(qos.ambr_downlink_kbps));
-            up.set(udx.rateText(qos.ambr_uplink_kbps));
-            down.value.style.color = up.value.style.color = '';
-            classLine.textContent = '';
-            classLine.appendChild(E('b', {style : 'color:var(--udx-text);font-weight:600'},
-                                   info.text));
-            var mbrUp = udx.rateText(qos.mbr_uplink_kbps),
-                mbrDown = udx.rateText(qos.mbr_downlink_kbps);
-            mbr.set(mbrUp || mbrDown ? [ mbrUp || '—', mbrDown || '—' ].join(' / ') + ' Mbps'
-                                     : null);
-            var l4 = latency(d, 'ipv4'), l6 = latency(d, 'ipv6');
-            ping4.set(l4.text, l4.tone);
-            ping6.set(l6.text, l6.tone);
-            /* The probe's own wording ("No IPv6 address", "IPv4 probe failed")
-             * is the only thing that explains a grey or red row, so keep it. */
-            ping4.node.title = l4.reason || '';
-            ping6.node.title = l6.reason || '';
-            latencyNote.textContent =
-                /ping is not installed/i.test(String(((d.latency || {}).error) || ''))
-                    ? _('This firmware has no ping tool installed, so latency cannot be measured.')
-                    : '';
-
-            /* ---- 6 temperature: max, never the average ---- */
+            /* Right panel: throughput + temperature + QoS + RAM + CPU. */
+            var qos = cellular.qos || {};
+            rDown.set(udx.rateText(qos.ambr_downlink_kbps));
+            rUp.set(udx.rateText(qos.ambr_uplink_kbps));
             var temps = (d.thermal || []).filter(function(r) {
                 return r.temperature_c !== null && r.temperature_c !== undefined &&
                        isFinite(Number(r.temperature_c));
             });
-            if (!temps.length) {
-                thermal.setBadge(_('No data'), 'neutral');
-                thermalMain.set(_('Not available'));
-                thermalBar.set(0, 'neutral');
-                socRow.set(_('Not available'));
-                modemRow.set(_('Not available'));
-            }
-            else {
+            if (temps.length) {
                 var hottest = temps.reduce(function(a, b) {
                     return Number(a.temperature_c) >= Number(b.temperature_c) ? a : b;
                 });
-                var peak = Number(hottest.temperature_c), key = udx.level('temperature', peak);
-                thermal.setBadge(key === 'bad' ? _('Overheating')
-                                                : key === 'warn' ? _('Warm') : _('Normal'),
-                                 key || 'neutral');
-                thermalMain.set(peak.toFixed(1), {tone : key});
-                thermalBar.set((peak - 20) / 75 * 100, key);
-                var soc = sensorValue(d, [ 'soc-thermal' ]),
-                    modem = sensorValue(d, [ 'nrcp-thermal' ]);
-                socRow.set(soc === null ? _('Not available') : soc.toFixed(1) + ' ℃',
-                           udx.level('temperature', soc));
-                modemRow.set(modem === null ? _('Not available') : modem.toFixed(1) + ' ℃',
-                             udx.level('temperature', modem));
+                var peak = Number(hottest.temperature_c), tkey = udx.level('temperature', peak);
+                rTemp.set(peak.toFixed(1) + ' ℃', tkey);
             }
+            else {
+                rTemp.set(_('Not available'));
+            }
+            var qci = udx.qciInfo(qos.qci, qos.kind);
+            rQci.set(qci.badge, qci.tone);
+            rQci.node.title = qci.text || '';
+            var mem = d.memory || {};
+            var ramUsed = (mem.total && (mem.total - (mem.available || mem.free) > 0))
+                              ? udx.bytesText(mem.total - (mem.available || mem.free)) : null;
+            rRam.set(ramUsed
+                         ? ramUsed + ' / ' + (udx.bytesText(mem.total) || '—')
+                         : (udx.bytesText(mem.total) || _('Not available')));
+            /* CPU: the hottest policy's current frequency. */
+            var cpuRows = (d.cpu || []);
+            var cpuTxt = null;
+            if (cpuRows.length) {
+                var mhz = Number(cpuRows[0].current_khz) / 1000;
+                cpuTxt = (isFinite(mhz) ? mhz.toFixed(0) + ' MHz' : null);
+            }
+            rCpu.set(cpuTxt || _('Not available'));
 
-            /* ---- 7 storage: one row per volume ---- */
+            /* Bottom strip #1: RF / cell params. */
+            ringRsrq.set((cell.rsrq === undefined || cell.rsrq === null)
+                             ? _('Not available') : String(cell.rsrq) + ' dB');
+            ringRsrq.value.style.color = rq ? rq.color : '';
+            ringSinr.set((cell.sinr === undefined || cell.sinr === null)
+                             ? _('Not available') : String(cell.sinr) + ' dB');
+            ringSinr.value.style.color = sq ? sq.color : '';
+            var bandwidth = (cell.bandwidth_mhz === undefined || cell.bandwidth_mhz === null)
+                                ? null : cell.bandwidth_mhz + ' MHz';
+            ringBand.set([ cell.band || cell.band_candidates, bandwidth ]
+                             .filter(function(x) {
+                                 return x !== null && x !== undefined && x !== '';
+                             }).join(' · ') || _('Not available'));
+            ringPci.set([ (cell.pci === undefined || cell.pci === null) ? null : 'PCI ' + cell.pci,
+                          (cell.arfcn === undefined || cell.arfcn === null) ? null
+                                                                           : 'ARFCN ' + cell.arfcn ]
+                            .filter(Boolean).join(' · ') || _('Not available'));
+            ringCell.set([ cell.tac || null, cell.cell_id || null ]
+                             .filter(Boolean).join(' / ') || _('Not available'));
+
+            /* Bottom strip #2: addressing / latency / session / device. */
+            ringIp4.set(session.ipv4 || _('Not available'));
+            var v6 = ipv6List(d);
+            ringIp6.set(v6.length ? v6[0] : _('Not available'));
+            ringIp6.node.title = v6.length > 1 ? v6.join('\n') : '';
+            var dns = (session.dns || []);
+            ringDns.set(dns.length ? dns[0] : _('Not available'));
+            ringDns.node.title = dns.length > 1 ? dns.join('\n') : '';
+            var l4 = latency(d, 'ipv4'), l6 = latency(d, 'ipv6');
+            ringLat4.set(l4.text, l4.tone);
+            ringLat4.node.title = l4.reason || '';
+            ringLat6.set(l6.text, l6.tone);
+            ringLat6.node.title = l6.reason || '';
+            ringSession.set(udx.durationText(sessionUptime(d)));
+            ringDevice.set(udx.durationText(cellular.uptime));
+
+            /* ---- 2 storage: horizontal grid, one tile per volume ---- */
             var rows = storageRows(d);
             storage.body.textContent = '';
-            storage.body.appendChild(E('div', {class : 'udx-note', style : 'margin:0 0 4px;opacity:1'},
-                                       _('Below 70% is normal, 70-85% is filling up, above 85% needs attention. Read-only volumes are listed but not coloured.')));
             if (!rows.length) {
                 storage.body.appendChild(E('div', {class : 'udx-empty'},
                                            _('No filesystem information available.')));
             }
+            var diskGrid = E('div', {class : 'udx-disk-grid'});
             rows.forEach(function(volume) {
                 var total = volume.total_bytes, free = volume.free_bytes;
                 var used = (total === null || total === undefined || free === null ||
@@ -466,31 +448,48 @@ return view.extend({
                 var volumeBar = udx.bar();
                 volumeBar.set(volume.readonly ? 100 : (pct === null ? 0 : pct),
                               volume.readonly ? 'neutral' : (key2 || 'neutral'));
-                var valueText;
+                var valueText, pctText, freeText;
                 if (volume.readonly) {
                     valueText = E('span', {}, [
                         E('b', {}, udx.bytesText(total) || '—'), ' · ' + _('Read only')
                     ]);
+                    pctText = '';
+                    freeText = _('Read only');
                 }
                 else if (used === null) {
                     valueText = E('span', {}, _('Not available'));
+                    pctText = '';
+                    freeText = _('Not available');
                 }
                 else {
                     valueText = E('span', {}, [
                         E('b', {style : 'color:' + udx.tone(key2).fg}, udx.bytesText(used)),
                         ' / ' + (udx.bytesText(total) || '—')
                     ]);
+                    pctText = (pct === null ? '' : pct.toFixed(0) + '%');
+                    freeText = _('Free') + ' ' + (udx.bytesText(free) || '—');
                 }
-                storage.body.appendChild(E('div', {class : 'udx-disk'}, [
+                /* File-system type + backing source give the tile real density. */
+                var fsLine = [ volume.type || null, volume.source || null ]
+                                 .filter(Boolean).join(' · ');
+                var tile = E('div', {class : 'udx-disk-tile'}, [
                     E('div', {class : 'udx-disk-nm'}, [
                         E('b', {}, MOUNT_LABEL[volume.mount] || volume.mount),
-                        E('span', {style : 'font-size:10.5px;opacity:.8'},
-                          volume.mount + (volume.readonly ? ' · ' + _('Read only') : ''))
+                        E('span', {}, volume.mount)
                     ]),
+                    E('div', {class : 'udx-disk-fs'}, fsLine || ''),
                     E('div', {class : 'udx-disk-bd'}, volumeBar.node),
-                    E('div', {class : 'udx-disk-vl'}, valueText)
-                ]));
+                    E('div', {class : 'udx-disk-vl'}, valueText),
+                    E('div', {class : 'udx-disk-free'}, freeText),
+                    E('div', {class : 'udx-disk-pct'}, pctText)
+                ]);
+                if (key2 === 'bad' || key2 === 'warn')
+                    tile.classList.add('udx-disk-' + key2);
+                diskGrid.appendChild(tile);
             });
+            storage.body.appendChild(diskGrid);
+            storage.body.appendChild(E('div', {class : 'udx-note', style : 'margin-top:8px'},
+                                       _('Below 70% is normal, 70-85% is filling up, above 85% needs attention. Read-only volumes are listed but not coloured.')));
 
             updateEvents(d);
 
@@ -510,8 +509,7 @@ return view.extend({
         return E('div', {class : 'udx-page'}, [
             banner.node, error,
             E('div', {class : 'udx-cards'},
-              [ signal.node, network.node, sim.node, data.node, rate.node, thermal.node,
-                storage.node ]),
+              [ signal.node, storage.node ]),
             events.node
         ]);
     },
