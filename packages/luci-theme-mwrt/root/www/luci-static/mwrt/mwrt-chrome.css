@@ -3585,3 +3585,370 @@ html[data-darkmode="true"] .bn-range::-webkit-slider-thumb{background:#0a0a0a;bo
 .bn-sw.on::after{transform:translateX(16px)}
 .bn-back{margin-top:2px}
 /* ===== /s154 ===== */
+
+/* ==========================================================================
+   SY108 数据看板「信号环 + 双主题」覆盖层
+   --------------------------------------------------------------------------
+   追加在 mwrt-chrome.css 末尾（加载序在 main.css 之后）。
+
+   背景：看板 admin/udx/overview 由 udx.js 渲染，取色链路是
+     .udx-page { --udx-*: var(--argon旧名, fallback) }
+   看板只认 argon 旧变量名，而 mwrt 的 main.css 已改用新 token（@layer theme
+   里的 --brand/--surface/--text），没定义那些旧变量名 → 看板全落 fallback。
+   所以覆盖 .udx-page 的 --udx-* 这一层，并补齐 argon 旧变量名，让
+   信号/警告/危险 tone 也吃到新色。
+
+   双主题：浅色(浅蓝) 与 深色(深蓝科技风) 都随 data-darkmode 切换。
+   浅色主色 #8cd0ff / 信号青绿 #2a9d8f；深色贴近科幻原型(深蓝黑底+亮蓝环)。
+   ========================================================================== */
+
+/* ── A. 浅色：全局 aurora token（顶栏/侧栏/按钮 chrome）────────────── */
+:root:not(#mwrt-nope) {
+  --brand: #8cd0ff;
+  --brand-hover: #6bbff2;
+  --brand-subtle: #e6f4ff;
+  --brand-subtle-hover: #d6ebfb;
+  --focus-ring: #8cd0ff99;
+  --progress-start: #bfe4ff;
+  --progress-end: #8cd0ff;
+  --on-brand: #0a3a52;
+  --link: #3d8fd1;
+  --success: #2a9d8f;
+  --success-surface: #d9f3ee;
+  --bg: #f3f8fd;
+  --surface-sunken: #eef4fa;
+  --hover-faint: #e8f1f8;
+  --mega-menu-bg: #eef5fb;
+  --primary: var(--brand);
+  --dark-primary: var(--brand);
+  --main-color: var(--brand);
+  --bar-bg: var(--brand);
+}
+
+/* ── B. 浅色：看板消费的 --udx-* 层 + argon 旧变量名补齐 ────────────── */
+.udx-page:not(#mwrt-nope) {
+  --udx-surface: #ffffff;
+  --udx-surface2: #eef4fb;
+  --udx-text: #173042;
+  --udx-text2: #5b7284;
+  --udx-line: #dce9f4;
+  --udx-line2: #c3d8ea;
+  --udx-bar: #e4eef8;
+  /* 信号环专用 token（浅色） */
+  --udx-ring-track: #e4eef8;
+  --udx-ring-ok: #2a9d8f;
+  --udx-ring-value: #173042;
+  --udx-ring-sub: #5b7284;
+}
+:root:not(#mwrt-nope) {
+  --success-color-low: #a9e0d6;
+  --warning: #b47c1f;
+  --warning-surface: #fdf3e0;
+  --warning-a15: #ecd5a6;
+  --danger: #c0392b;
+  --danger-surface: #fcebe9;
+  --destructive-a20: #f0c4c0;
+  --foreground: #173042;
+  --muted-foreground: #5b7284;
+  --background-color-high: #ffffff;
+  --background-color-low: #eef4fb;
+  --background-color-medium: #e4eef8;
+  --border-color-low: #dce9f4;
+  --border-color-medium: #c3d8ea;
+}
+
+/* ── C. 深色：深蓝科技风（贴近科幻原型）────────────────────────────── */
+[data-darkmode="true"]:not(#mwrt-nope) {
+  --brand: #3b82f6;
+  --brand-hover: #60a5fa;
+  --brand-subtle: #1e3a5f;
+  --brand-subtle-hover: #274a75;
+  --focus-ring: #3b82f699;
+  --progress-start: #2563eb;
+  --progress-end: #3b82f6;
+  --on-brand: #eaf3ff;
+  --link: #7db4f0;
+  --success: #34d399;
+  --success-surface: #0f2f26;
+  --bg: #0d1b2e;
+  --surface-sunken: #13233a;
+  --hover-faint: #1a2c46;
+  --mega-menu-bg: #13233a;
+  --primary: var(--brand);
+  --dark-primary: var(--brand);
+  --main-color: var(--brand);
+  --bar-bg: var(--brand);
+}
+[data-darkmode="true"] .udx-page:not(#mwrt-nope) {
+  --udx-surface: #16273f;
+  --udx-surface2: #102034;
+  --udx-text: #eaf3ff;
+  --udx-text2: #8aa2c0;
+  --udx-line: #243a58;
+  --udx-line2: #31496b;
+  --udx-bar: #20354f;
+  --udx-ring-track: #20354f;
+  --udx-ring-ok: #3b82f6;
+  --udx-ring-value: #eaf3ff;
+  --udx-ring-sub: #8aa2c0;
+}
+[data-darkmode="true"]:not(#mwrt-nope) {
+  --success-color-low: #1f6f5a;
+  --warning: #f0b429;
+  --warning-surface: #3a2d0f;
+  --warning-a15: #6b5316;
+  --danger: #f87171;
+  --danger-surface: #3b1616;
+  --destructive-a20: #6b2323;
+  --foreground: #eaf3ff;
+  --muted-foreground: #8aa2c0;
+  --background-color-high: #16273f;
+  --background-color-low: #102034;
+  --background-color-medium: #20354f;
+  --border-color-low: #243a58;
+  --border-color-medium: #31496b;
+}
+
+/* ── D. 信号环中枢布局与外观 ───────────────────────────────────────
+   环居中，左右各一组信息块（左：运营商/制式/SIM/APN/IMEI；
+   右：速率/温度/QoS/内存），底部两条紧凑指标带（RF 参数 / 寻址延迟会话），
+   把网络/SIM/数据/速率/温度卡都收编进这一张 wide 卡，信息密度拉满。 */
+.udx-ring-card .udx-card-b { padding: 14px 12px 12px; }
+.udx-ring-cell {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 22px;
+}
+.udx-ring {
+  position: relative;
+  width: 172px;
+  height: 172px;
+  justify-self: center;
+}
+.udx-ring-svg { width: 172px; height: 172px; display: block; }
+.udx-ring-track { stroke: var(--udx-ring-track); }
+.udx-ring-arc {
+  stroke: var(--udx-ring-ok);
+  transition: stroke-dasharray .5s ease, stroke .4s ease;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--udx-ring-ok) 55%, transparent));
+}
+.udx-ring-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+}
+.udx-ring-val { display: flex; align-items: baseline; gap: 4px; }
+.udx-ring-value {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--udx-ring-value);
+  font-variant-numeric: tabular-nums;
+}
+.udx-ring-unit {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--udx-ring-sub);
+}
+.udx-ring-level {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .3px;
+  margin-top: 6px;
+}
+.udx-ring-sub {
+  font-size: 10.5px;
+  color: var(--udx-ring-sub);
+  letter-spacing: .6px;
+  text-transform: uppercase;
+  margin-top: 2px;
+}
+
+/* 左右信息面板：对称的 key-value 行列表，填满环两侧空间。 */
+.udx-ring-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.udx-ring-panel .udx-kv {
+  font-size: 12.5px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--udx-line);
+  gap: 12px;
+}
+.udx-ring-panel .udx-kv:last-child { border-bottom: 0; }
+.udx-ring-panel .udx-kv-k { font-weight: 500; color: var(--udx-text2); }
+.udx-ring-panel .udx-kv-v {
+  font-weight: 600;
+  font-size: 13px;
+  max-width: 56%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.udx-hub-main {
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--udx-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.udx-hub-sub {
+  font-size: 12px;
+  color: var(--udx-text2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 底部两条指标带：紧凑指标横向排开。第一条 5 项(RF)，第二条 7 项(寻址/延迟/会话)。 */
+.udx-hub-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--udx-line);
+}
+.udx-hub-strip-2 {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.udx-hub-strip .udx-kv {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 0;
+}
+.udx-hub-strip .udx-kv-k {
+  font-size: 10px;
+  color: var(--udx-text2);
+  letter-spacing: .2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.udx-hub-strip .udx-kv-v {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--udx-text);
+  text-align: left;
+  word-break: break-all;
+}
+
+@media (max-width: 1100px) {
+  .udx-hub-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .udx-hub-strip-2 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .udx-ring-cell { grid-template-columns: 1fr; }
+  .udx-ring { justify-self: center; }
+  .udx-hub-strip, .udx-hub-strip-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ── D2. 磁盘卡：整条横向，分区多列铺开 ─────────────────────────── */
+.udx-disk-card .udx-card-b { padding: 14px 12px 12px; }
+.udx-disk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+}
+.udx-disk-tile {
+  border: 1px solid var(--udx-line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--udx-surface2);
+  min-width: 0;
+}
+.udx-disk-tile.udx-disk-warn { border-color: var(--warning-a15, #e9c78f); background: var(--warning-surface, #fdf4e3); }
+.udx-disk-tile.udx-disk-bad  { border-color: var(--destructive-a20, #efb7b5); background: var(--danger-surface, #fcedec); }
+.udx-disk-nm {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--udx-text2);
+  min-width: 0;
+}
+.udx-disk-nm b {
+  color: var(--udx-text);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.udx-disk-nm span {
+  flex: 0 0 auto;
+  font-size: 10px;
+  opacity: .75;
+  white-space: nowrap;
+}
+.udx-disk-fs {
+  font-size: 10px;
+  color: var(--udx-text2);
+  opacity: .8;
+  margin: 2px 0 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.udx-disk-bd { margin: 8px 0 6px; }
+.udx-disk-bd .udx-bar { margin: 0; }
+.udx-disk-vl {
+  font-size: 12px;
+  color: var(--udx-text2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.udx-disk-vl b { color: var(--udx-text); font-weight: 600; }
+.udx-disk-free {
+  font-size: 11px;
+  color: var(--udx-text2);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.udx-disk-pct {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--udx-text);
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+.udx-disk-tile.udx-disk-warn .udx-disk-pct { color: var(--warning, #b47c1f); }
+.udx-disk-tile.udx-disk-bad .udx-disk-pct  { color: var(--danger, #c0392b); }
+
+/* ── E. 信号条/进度条辉光 + 卡片 hover（随主题变）────────────────── */
+:root:not(#mwrt-nope) .udx-bar i {
+  box-shadow: 0 0 9px rgba(140, 208, 255, .55);
+}
+[data-darkmode="true"]:not(#mwrt-nope) .udx-bar i {
+  box-shadow: 0 0 9px rgba(59, 130, 246, .55);
+}
+:root:not(#mwrt-nope) .udx-card:hover {
+  border-color: #8cd0ff;
+  box-shadow: 0 0 0 1px rgba(140, 208, 255, .12) inset,
+              0 0 18px rgba(140, 208, 255, .18);
+}
+[data-darkmode="true"]:not(#mwrt-nope) .udx-card:hover {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 1px rgba(59, 130, 246, .14) inset,
+              0 0 20px rgba(59, 130, 246, .22);
+}
