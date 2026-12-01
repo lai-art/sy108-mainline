@@ -575,6 +575,40 @@ function _unsupported() {
 	http.write_json({ ok: false, unsupported: true });
 }
 
+/* 内存清理（首页内存圆环双击 → "占用→0→新占用" 动画的后端）。
+ *
+ * 这个接口在导出表里一直挂的是 _empty：前端等 resp.ok，等不到就走进
+ * "内存清理失败"，动画白跑一遍、用户以为清理了其实什么都没做。
+ * mwrt 原版对应「状态 → 释放内存」，SY108 没有那个页面，等于这个功能从来没通。
+ *
+ * 只丢 pagecache（drop_caches=1）：不动 dentry/inode 缓存（=2/3），
+ * 也不碰 swap —— swap 换出会让下次访问重新读回，体感是"清理完更卡"。
+ * 写入是同步完成的（内核在 sysctl 处理器里就把页回收掉），不需要再 sleep 等。
+ * after 给的是"占用%"，和圆环现在的口径一致，前端直接拿来收尾。 */
+function fancontrol_memfree() {
+	http.prepare_content('application/json; charset=UTF-8');
+	http.header('Cache-Control', 'no-store');
+
+	let total = _meminfo_kb('MemTotal');
+	let before = _meminfo_kb('MemAvailable');
+
+	try { system('sync'); } catch (e) { }
+	try { writefile('/proc/sys/vm/drop_caches', '1'); } catch (e) { }
+
+	let after = _meminfo_kb('MemAvailable');
+	if (after <= 0) after = before;
+	let freed = (after > before) ? (after - before) : 0;
+
+	http.write_json({
+		ok: true,
+		freed_kib: freed,
+		avail_kib: after,
+		total_kib: total,
+		/* 占用% = (总 - 可用) / 总。四舍五入到整数，前端只显示整数 */
+		after: (total > 0) ? int((total - after) * 100 / total + 0.5) : 0
+	});
+}
+
 /* ---------- 接口：devinfo（2 秒轮询，首页数字位主要来源） ---------- */
 
 /* s160: 从构建戳里解出 tag 名与日期，给「当前固件版本」那行展示用。
@@ -1382,6 +1416,204 @@ function device_netinfo() {
 	});
 }
 
+/* ---------- 出口信息浮窗：连通性探测 + 公网归属（移植 mwrt s181） ----------
+ * 原版是 Lua controller 里同步跑 6 个 curl，这里改成调 /usr/libexec/udx-egress-probe：
+ * 六个目标 + 公网归属共 7 路在 shell 里并发，总耗时 ≈ 最慢的那个（≤4 秒）。
+ *
+ * 与 device_netinfo 的 _egress() 的分工：
+ *   _egress()  只要「出口 IP」，结果缓存 60 秒，被 /tmp/.udx-wan-egress.json 共用；
+ *   egress_probe() 要「六个站点各自通不通、慢在哪一段」，是开窗时的一次性动作。
+ * 两者都问外网，但不合并 —— 缓存语义和超时完全不同，合并后其中一个的需求会拖死另一个。
+ */
+
+const EG_DIR = '/tmp/.udx-egress';
+const EG_TTL = 20;                       /* 秒；连点两下浮窗不必打两遍外网 */
+const EG_TARGETS = [ 'ali', 'bd', 'qq', 'yt', 'gg', 'cf' ];
+
+/* 出口网卡：默认路由的 dev。
+ * 不写死 wwan0 —— host 线（wifi-host 分支）的出口是 br-usb 或 USB 网卡，
+ * 写死会让整窗检测全部超时，看起来像"断网"，其实是绑错了口。 */
+function _wan_dev() {
+	let p = null, t = '';
+	try {
+		p = popen('ip -4 route show default 2>/dev/null', 'r');
+		if (p != null) t = p.read('all') ?? '';
+	} catch (e) { t = ''; }
+	if (p != null) { try { p.close(); } catch (e) { } }
+	let m = match(t, /\bdev\s+([A-Za-z0-9_.@-]+)/);
+	return m ? m[1] : null;
+}
+
+/* 探测脚本写的是「每行一条 key=value」，这里读成对象。
+ * 文件不存在 / 空 → 返回 {}，调用方据此判定这一步没结果。 */
+function _probe_kv(path) {
+	let o = {};
+	for (let line in split(_rd(path), '\n')) {
+		let t = trim(line);
+		if (t == '') continue;
+		let i = index(t, '=');
+		if (i == null || i <= 0) continue;
+		o[substr(t, 0, i)] = substr(t, i + 1);
+	}
+	return o;
+}
+
+function _probe_one(dir, id) {
+	let raw = _probe_kv(dir + '/' + id);
+	if (raw.rc == null) return null;
+	/* curl -w 给的是秒（0.030123），前端要毫秒；四舍五入到整数，0 保持 0 */
+	let ms = function (v) {
+		let n = +v;
+		return ((n == n) && n > 0) ? int(n * 1000 + 0.5) : 0;
+	};
+	let rc = _int(raw.rc, -1), code = _int(raw.code, 0);
+	/* 判定「可达」的口径：curl 成功且拿到了 HTTP 状态码。
+	 * 4xx 也算可达 —— google/youtube 对没有完整浏览器指纹的请求回 403/429 是常态，
+	 * 那是"能连上但被挡"，跟"连不上"是两种故障，UI 要能分开说。 */
+	let ok = (rc == 0 && code >= 100 && code < 500);
+	return {
+		ok: ok,
+		rc: rc,
+		code: code,
+		dns: ms(raw.dns),
+		tcp: ms(raw.tcp),
+		tls: ms(raw.tls),
+		ttfb: ms(raw.ttfb),
+		total: ms(raw.total),
+		rtt: ok ? ms(raw.tcp) : 0
+	};
+}
+
+/* 公网出口归属。三个来源三种格式，脚本并发取、各写一份原文：
+ *   pub1  myip.ipip.net       "当前 IP：1.2.3.4  来自于：中国 广东 深圳  电信"
+ *   pub2  qifu-api.baidubce   {"data":{"ip":..,"prov":..,"city":..,"isp":..}}
+ *   pub3  4.ipw.cn            "1.2.3.4"
+ *
+ * 三家是并发发出的（串行要 12 秒，见脚本里的说明），所以这里按固定优先级挑，
+ * 不按谁先回来：信息量 ipip > 百度 > ipw，只问 IP 的那家永远作垫底。
+ * 解析失败就返回 null，前端显示「未取到」而不是编一个。 */
+function _probe_pub_one(t) {
+	let ip = null, place = null, isp = null;
+
+	/* 先按 JSON 试（百度那条），再按文本试 */
+	let o = null;
+	try { o = json(t); } catch (e) { o = null; }
+	if (type(o) == 'object' && o != null) {
+		let d = o.data ?? null;
+		if (type(d) == 'object' && d != null) {
+			ip = (type(d.ip) == 'string') ? d.ip : null;
+			isp = (type(d.isp) == 'string' && d.isp != '') ? d.isp : null;
+			let pr = (type(d.prov) == 'string') ? d.prov : '';
+			let ci = (type(d.city) == 'string') ? d.city : '';
+			let pl = trim(pr + ' ' + ci);
+			place = (pl != '') ? pl : null;
+		}
+	}
+
+	if (ip == null) {
+		let m = match(t, /IP\s*[：:]\s*([0-9a-fA-F.:]+)/);
+		if (m) ip = m[1];
+	}
+	if (ip == null) {
+		let m = match(t, /^\s*([0-9]{1,3}(\.[0-9]{1,3}){3})\s*$/);
+		if (m) ip = m[1];
+	}
+
+	if (isp == null) {
+		let g = match(t, /来自于\s*[：:]\s*(.+)/);
+		if (g) {
+			let all = trim(g[1]);
+			/* 自己滤空段：ipip 原文里 "中国 广东 梅州  移动" 是双空格，
+			   split 对连续分隔符给不给空串，各实现不一致；靠它取"末段"
+			   一旦拿到空串，运营商就被当成归属地一起显示。
+			   滤完之后末段一定非空，再用锚定的正则判是不是运营商。 */
+			let parts = split(all, /\s+/);
+			let words = [];
+			for (let p in parts) {
+				p = trim(p);
+				if (p != '') push(words, p);
+			}
+			let n = length(words);
+			let last = (n > 0) ? words[n - 1] : null;
+			if (last != null &&
+			    match(last, /^(电信|联通|移动|广电|教育网|铁通|鹏博士|长城宽带|歌华)$/)) {
+				isp = last;
+				place = trim(substr(all, 0, length(all) - length(last)));
+			} else if (n > 0) {
+				/* 末段不是运营商 → 整串当归属地，别把它当 ISP 显示 */
+				place = all;
+			}
+			if (place == '') place = null;
+		}
+	}
+
+	if (ip == null) return null;
+	return { ip: ip, place: place, isp: isp };
+}
+
+function _probe_pub(dir) {
+	for (let f in [ 'pub1', 'pub2', 'pub3' ]) {
+		let t = trim(_rd(dir + '/' + f));
+		if (t == '') continue;
+		let r = _probe_pub_one(t);
+		if (r != null) {
+			r.src = f;
+			return r;
+		}
+	}
+	return null;
+}
+
+function egress_probe() {
+	http.prepare_content('application/json; charset=UTF-8');
+	http.header('Cache-Control', 'no-store');
+
+	let now = time();
+	let cachef = EG_DIR + '/result.json';
+	let fresh = (http.formvalue('fresh') == '1');
+
+	/* 缓存命中直接回，带上 cached 标记 —— 前端据此把「刚刚检测」改成「20 秒内结果」 */
+	if (!fresh) {
+		let c = null;
+		try { c = json(_rd(cachef)); } catch (e) { c = null; }
+		if (type(c) == 'object' && c != null && _int(c.t, 0) > 0 &&
+		    now >= _int(c.t, 0) && (now - _int(c.t, 0)) <= EG_TTL) {
+			c.cached = true;
+			http.write_json(c);
+			return;
+		}
+	}
+
+	let dev = _wan_dev();
+	/* 用 system() 而不是 popen()：脚本自己并发、自己 wait，这里要等它整体结束。
+	   退出码不承载结果（结果在文件里），所以忽略返回值。
+	   dev 为空时第二个参数留空：脚本里 [ -n "$DEV" ] 自然不绑口，
+	   交给内核选路，比绑一个不存在的网卡名（curl 直接报 45/找不到设备）稳。
+
+	   前面显式带 /bin/sh：Windows 上 core.filemode=false，脚本进仓库是 100644，
+	   构建树里就没有可执行位，直接调会被 execve 挡成 "Permission denied"——
+	   而 system() 的返回码这里不检查，症状就是六行全"未检测"、整窗"检测失败"，
+	   完全看不出是权限问题。带 sh 之后可执行位丢了也照跑。
+	   （Makefile 里另有 chmod 0755 兜底，两道都在才稳。） */
+	try { system(sprintf('/bin/sh /usr/libexec/udx-egress-probe %s %s',
+	                     EG_DIR, (dev != null) ? dev : '')); }
+	catch (e) { }
+
+	let out = { ok: true, t: now, dev: dev, cached: false, targets: {}, pub: null };
+	for (let id in EG_TARGETS) {
+		let r = _probe_one(EG_DIR, id);
+		if (r != null) out.targets[id] = r;
+	}
+	out.pub = _probe_pub(EG_DIR);
+
+	/* 缓存里存的是"这次探测的时间戳"，读回时由上面的 TTL 判断新鲜度；
+	   写盘失败不影响本次返回（/tmp 满、只读根都发生过）。 */
+	let keep = { t: now, dev: dev, targets: out.targets, pub: out.pub };
+	try { writefile(cachef, sprintf('%J', keep)); } catch (e) { }
+
+	http.write_json(out);
+}
+
 function ota_check() {
 	http.prepare_content('application/json; charset=UTF-8');
 
@@ -1830,7 +2062,10 @@ function modem_lan_get() {
 		dhcp: sec != null ? !ignore : true,
 		start: sprintf('%d', _int(dsec.start, 100)),
 		limit: sprintf('%d', _int(dsec.limit, 150)),
-		leasetime: (type(dsec.leasetime) == 'string' && dsec.leasetime != '') ? dsec.leasetime : '12h'
+		leasetime: (type(dsec.leasetime) == 'string' && dsec.leasetime != '') ? dsec.leasetime : '12h',
+		/* 静态地址分配（原 mwrt 的 LAN/DHCP 四页签里那一页）。和 DHCP 表单一起返回，
+		   前端开窗只发一次请求就有全部内容。 */
+		hosts: _lan_hosts(c)
 	});
 }
 
@@ -1896,6 +2131,200 @@ function modem_lan_set() {
 	});
 }
 
+/* ---------- 静态地址分配（MAC → IP 绑定） ----------
+ * 原 mwrt 的「LAN / DHCP」是四页签（基本 / 地址池 / 静态分配 / 租约），SY108 之前只搬了前两页。
+ * 这里补第三页的读写：dnsmasq 的 host 段，也就是 LuCI 标准「静态地址分配」的同一份配置
+ * （/etc/config/dhcp 里 type=host 的 section），不是另造一套表 —— 否则「网络 → DHCP/DNS」
+ * 页面和家人手机上的 LuCI 会看到两份互不相干的绑定。
+ *
+ * 租约页（第四页）不搬：/tmp/dhcp.leases 本来就是 dnsmasq 的运行时文件，
+ * 首页「在线设备」浮层已经能看，再放一份进来只是噪音。 */
+
+function _ipv4_n(s) {
+	if (type(s) != 'string') return null;
+	let f = split(trim(s), '.');
+	if (f == null || length(f) != 4) return null;
+	let n = 0;
+	for (let x in f) {
+		if (x == '' || !match(x, /^[0-9]{1,3}$/)) return null;
+		let v = _int(x, -1);
+		if (v < 0 || v > 255) return null;
+		n = n * 256 + v;
+	}
+	return n;
+}
+
+/* 掩码 -> 前缀位数；非连续掩码返回 -1（和前端 pcBits() 同一口径） */
+function _mask_bits(s) {
+	let n = _ipv4_n(s);
+	if (n == null) return -1;
+	let b = 0;
+	while (b < 32 && (n & (1 << (31 - b))) != 0) b++;
+	for (let i = b; i < 32; i++)
+		if (n & (1 << (31 - i))) return -1;   /* 中间又冒出 1: 非连续掩码 */
+	return b;
+}
+
+/* 整数 -> 点分四段。存进 uci 之前统一成规范写法，否则 "192.168.009.100"
+   和 "192.168.9.100" 在查重时会被当成两个不同的地址。 */
+function _ipv4_s(n) {
+	return sprintf('%d.%d.%d.%d', (n >> 24) & 255, (n >> 16) & 255, (n >> 8) & 255, n & 255);
+}
+
+function _lan_hosts(c) {
+	let out = [];
+	let secs = c.get_all('dhcp') ?? null;
+	if (type(secs) != 'object') return out;
+	for (let name, s in secs) {
+		if (type(s) != 'object' || s?.['.type'] != 'host') continue;
+		let mac = s?.mac ?? null, ip = s?.ip ?? null;
+		if (type(mac) != 'string' || type(ip) != 'string') continue;
+		push(out, {
+			id: name,
+			name: (type(s?.name) == 'string') ? s.name : '',
+			mac: lc(mac),
+			ip: ip,
+			/* dnsmasq 的 host 段用 enable=0 关掉，不删配置。这里如实反映，前端显示成灰色 */
+			enable: (s?.enable == '0' || s?.enable == 0) ? 0 : 1
+		});
+		if (length(out) >= 64) break;   /* 上限：一张浮窗放得下，也挡住脚本刷配置 */
+	}
+	return out;
+}
+
+/* 当前 LAN 地址与掩码，用来校验"这条绑定是不是在同一个网段" */
+function _lan_addr() {
+	let c = cursor();
+	let ipaddr = c.get('network', 'usbmgmt', 'ipaddr') ?? '';
+	let netmask = c.get('network', 'usbmgmt', 'netmask') ?? '255.255.255.0';
+	if (!match(ipaddr, /^\d+\.\d+\.\d+\.\d+$/)) {
+		for (let ifc in _iface_list()) {
+			let dev = ifc?.l3_device ?? ifc?.device ?? '';
+			if (dev != 'br-usb' && ifc?.interface != 'usbmgmt') continue;
+			let a = (ifc?.['ipv4-address'] ?? [])[0] ?? null;
+			if (a?.address) {
+				ipaddr = a.address;
+				let v = 0, bits = _int(a.mask, 24);
+				for (let i = 0; i < bits && i < 32; i++) v |= (1 << (31 - i));
+				netmask = sprintf('%d.%d.%d.%d',
+					(v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255);
+				break;
+			}
+		}
+	}
+	return { ipaddr: ipaddr, netmask: (type(netmask) == 'string') ? netmask : '255.255.255.0' };
+}
+
+function lan_host_add() {
+	let name = trim(http.formvalue('name') ?? '');
+	let mac = lc(trim(http.formvalue('mac') ?? ''));
+	let ip = trim(http.formvalue('ip') ?? '');
+
+	http.prepare_content('application/json; charset=UTF-8');
+	http.header('Cache-Control', 'no-store');
+
+	/* 前端已经校过一遍，服务端再校一遍 —— 这个接口能经 curl 直接打 */
+	if (!match(mac, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/)) {
+		http.write_json({ ok: false, error: 'MAC 地址格式不正确，应形如 aa:bb:cc:dd:ee:ff' });
+		return;
+	}
+	if (mac == '00:00:00:00:00:00' || mac == 'ff:ff:ff:ff:ff:ff') {
+		http.write_json({ ok: false, error: '这个 MAC 是广播/全零地址，不能绑定' });
+		return;
+	}
+	let n_ip = _ipv4_n(ip);
+	if (n_ip == null) {
+		http.write_json({ ok: false, error: 'IP 地址格式不正确' });
+		return;
+	}
+	if (name != '' && !match(name, /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/)) {
+		http.write_json({ ok: false, error: '名称只能用字母、数字、点、横线和下划线，且以字母或数字开头（最多 32 字）' });
+		return;
+	}
+
+	/* 网段校验：绑一个不在 br-usb 网段里的地址，dnsmasq 会照收但永远发不出去 */
+	let la = _lan_addr();
+	let nb = _mask_bits(la.netmask);
+	let n_lan = _ipv4_n(la.ipaddr);
+	if (nb >= 8 && nb <= 30 && n_lan != null) {
+		let k = 0x100000000 / (1 << (32 - nb));   /* 2^nb */
+		if (int(n_ip / k) != int(n_lan / k)) {
+			http.write_json({ ok: false, error: sprintf('这个地址不在当前局域网（%s/%d）里', la.ipaddr, nb) });
+			return;
+		}
+		if (n_ip == n_lan) {
+			http.write_json({ ok: false, error: '这个地址是路由器自己，不能分配出去' });
+			return;
+		}
+	}
+
+	/* 统一成规范写法再落盘、再查重（见 _ipv4_s 的注释） */
+	ip = _ipv4_s(n_ip);
+
+	let c = cursor();
+	/* 查重：同一 MAC / 同一 IP 只留一条，否则 dnsmasq 行为不确定（先匹配到哪条算哪条） */
+	let olds = _lan_hosts(c);
+	for (let h in olds) {
+		if (h.mac == mac) {
+			http.write_json({ ok: false, error: '这个 MAC 已经有一条绑定（' + h.ip + '），先删掉再改' });
+			return;
+		}
+		if (h.ip == ip) {
+			http.write_json({ ok: false, error: '这个 IP 已经绑定给 ' + (h.name != '' ? h.name : h.mac) });
+			return;
+		}
+	}
+	if (length(olds) >= 64) {
+		http.write_json({ ok: false, error: '绑定条目已满（64 条），先清理一些' });
+		return;
+	}
+
+	let sid = c.add('dhcp', 'host');
+	if (sid == null) {
+		http.write_json({ ok: false, error: '写入配置失败（无法新建 host 段）' });
+		return;
+	}
+	/* 名称可以留空。空着还写 option name '' 会让 dnsmasq 报
+	   "bad name at line..." 并跳过整条，所以只在有值时写。 */
+	if (name != '') c.set('dhcp', sid, 'name', name);
+	c.set('dhcp', sid, 'mac', mac);
+	c.set('dhcp', sid, 'ip', ip);
+	if (!c.commit('dhcp')) {
+		http.write_json({ ok: false, error: '保存 /etc/config/dhcp 失败' });
+		return;
+	}
+
+	/* 只重启 dnsmasq（不 reload network）：地址没变，没必要给 br-usb 抖一下。
+	   丢后台，响应立刻回，前端自己拉一次列表。 */
+	_run('/etc/init.d/dnsmasq restart >/dev/null 2>&1 &');
+
+	http.write_json({ ok: true, id: sid, hosts: _lan_hosts(cursor()) });
+}
+
+function lan_host_del() {
+	let id = trim(http.formvalue('id') ?? '');
+	http.prepare_content('application/json; charset=UTF-8');
+	http.header('Cache-Control', 'no-store');
+
+	let c = cursor();
+	if (!match(id, /^[A-Za-z0-9_]+$/)) {
+		http.write_json({ ok: false, error: '条目不正确' });
+		return;
+	}
+	/* 只允许删 type=host 的段：id 是前端传上来的，不校验就等于给了任意删 uci 段的能力 */
+	if (c.get('dhcp', id, '.type') != 'host') {
+		http.write_json({ ok: false, error: '没有这条绑定' });
+		return;
+	}
+	c.delete('dhcp', id);
+	if (!c.commit('dhcp')) {
+		http.write_json({ ok: false, error: '保存 /etc/config/dhcp 失败' });
+		return;
+	}
+	_run('/etc/init.d/dnsmasq restart >/dev/null 2>&1 &');
+	http.write_json({ ok: true, hosts: _lan_hosts(cursor()) });
+}
+
 /* ---------- 导出 ---------- */
 /* 每个 key 对应 menu.d 里的一条 "type":"function" 路由。
  * 名称规则：路径 admin/x/y -> x_y（斜杠换下划线）。 */
@@ -1918,6 +2347,8 @@ return {
 	/* 已实现 */
 	fancontrol_devinfo: devinfo,
 	fancontrol_devpop: fancontrol_devpop,
+	/* 内存圆环双击清理：原来是 _empty，前端等不到 ok 就报"清理失败" */
+	fancontrol_memfree: fancontrol_memfree,
 	/* s144 屏保：配置读取 + 设置（移植 mwrt 的 msgct，存 outline 配置） */
 	fancontrol_msgct: fancontrol_msgct,
 	fancontrol_screensaver_set: fancontrol_screensaver_set,
@@ -1949,9 +2380,13 @@ return {
 	modem_lan_get: modem_lan_get,
 	modem_lan_set: modem_lan_set,
 	modem_wan_get: modem_wan_get,
+	/* 首页「出口信息」浮窗的开窗探测（6 站并发 + 公网归属，20 秒缓存） */
+	egress_probe: egress_probe,
+	/* LAN 静态地址分配：dnsmasq 的 host 段，读写都是 POST */
+	lan_host_add: lan_host_add,
+	lan_host_del: lan_host_del,
 
 	/* 只读，暂返回空对象 */
-	fancontrol_memfree: _empty,
 	modem_audio_state: _empty,
 	modem_audio_wave: _empty,
 	modem_camframe: _empty,

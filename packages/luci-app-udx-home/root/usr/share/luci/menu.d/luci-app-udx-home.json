@@ -330,6 +330,29 @@
    "post": true
   }
  },
+ "admin/modem/egress_probe": {
+  "action": {
+   "type": "function",
+   "module": "luci.controller.udx_home",
+   "function": "egress_probe"
+  }
+ },
+ "admin/modem/lan_host_add": {
+  "action": {
+   "type": "function",
+   "module": "luci.controller.udx_home",
+   "function": "lan_host_add",
+   "post": true
+  }
+ },
+ "admin/modem/lan_host_del": {
+  "action": {
+   "type": "function",
+   "module": "luci.controller.udx_home",
+   "function": "lan_host_del",
+   "post": true
+  }
+ },
  "admin/modem/simset": {
   "action": {
    "type": "function",
