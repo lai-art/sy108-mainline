@@ -3278,3 +3278,121 @@ html:not(#mwrt-nope) #P.L .tv-bz{--tva:#14b8a6!important;--tvb:#7dd3fc!important
 #mxm-b .nb-rat2{white-space:nowrap!important}
 /* ===== /s151 ===== */
 /* ===== /s148 COLOR TRIAL ===== */
+
+/* === s181 出口信息浮窗 (.eg-*) ===
+   浮窗壳复用 .wfm / .wfm-win（遮罩用 --mwrt-ov-* 那套，只盖内容区不盖侧栏），
+   这里只写窗体宽度 + 内部三块：hero / 六站点行 / 速率曲线。
+   颜色全部走 .P 的变量（--c1/--c2/--bd/--t1/--t2/--t3/--ac/--cy/--gn/--og/--rd），
+   浅色模式 .P.L 只需覆盖变量，这里的规则一条都不用重写。 */
+.P .eg-win{max-width:560px}
+.P .eg-hero{display:flex;align-items:center;gap:12px;padding-right:26px}
+.P .eg-logo{width:42px;height:42px;flex-shrink:0;border-radius:13px;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:800;letter-spacing:0.5px;color:#fff;background:var(--eg,#7c5cfc);box-shadow:0 6px 18px rgba(0,0,0,0.25)}
+.P.L .eg-logo{box-shadow:0 6px 18px rgba(0,0,0,0.12)}
+.P .eg-hid{min-width:0;flex:1}
+.P .eg-hl{display:flex;align-items:center;gap:8px}
+.P .eg-t{font-size:13px;font-weight:700;color:var(--t1)}
+.P .eg-chip{font-size:9px;font-weight:700;padding:3px 7px;border-radius:6px;background:var(--c2);color:var(--t2);white-space:nowrap}
+.P .eg-chip.ok{background:rgba(52,211,153,0.16);color:var(--gn)}
+.P .eg-chip.mid{background:rgba(251,191,36,0.16);color:var(--og)}
+.P .eg-chip.bad{background:rgba(248,113,113,0.16);color:var(--rd)}
+.P .eg-ip{font-size:19px;font-weight:800;line-height:1.25;margin-top:3px;color:var(--t1);word-break:break-all;font-variant-numeric:tabular-nums}
+.P .eg-sub{font-size:10px;color:var(--t2);margin-top:2px;line-height:1.35}
+.P .eg-rt{flex-shrink:0;display:flex;align-items:center;gap:5px;padding:7px 10px;border-radius:9px;border:1px solid var(--bd);background:var(--c2);color:var(--t2);font-size:10px;font-weight:600;font-family:inherit;cursor:pointer;transition:color 0.2s,background 0.2s}
+.P .eg-rt:hover:not(:disabled){color:var(--ac);background:rgba(124,92,252,0.12)}
+.P .eg-rt:disabled{opacity:0.5;cursor:default}
+.P .eg-rt:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.P .eg-meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:13px}
+.P .eg-meta>div{background:var(--c2);border-radius:9px;padding:7px 9px;min-width:0}
+.P .eg-meta span{display:block;font-size:9px;color:var(--t2);letter-spacing:0.3px}
+.P .eg-meta b{display:block;font-size:11px;color:var(--t1);font-weight:600;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.P .eg-sec{margin-top:15px}
+.P .eg-sh{display:flex;align-items:center;gap:6px;font-size:10px;font-weight:700;color:var(--t2);margin-bottom:6px}
+.P .eg-sh>i{font-size:9px;color:var(--ac)}
+.P .eg-sh>span{margin-left:auto;font-weight:600;color:var(--t3);font-variant-numeric:tabular-nums}
+.P .eg-rows{margin-top:2px}
+.P .eg-r{display:grid;grid-template-columns:16px minmax(0,132px) minmax(48px,1fr) 96px;align-items:center;gap:9px;padding:7px 0;border-top:1px solid var(--bd)}
+.P .eg-r:first-child{border-top:0}
+.P .eg-ic{font-size:11px;color:var(--t3);text-align:center}
+.P .eg-n{min-width:0}
+.P .eg-n b{display:block;font-size:11px;font-weight:600;color:var(--t1);line-height:1.3}
+.P .eg-n small{display:block;font-size:9px;color:var(--t2);line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.P .eg-bar{height:4px;border-radius:2px;background:var(--c2);overflow:hidden}
+.P .eg-bar>i{display:block;height:100%;width:0;border-radius:2px;background:currentColor;transition:width 0.45s cubic-bezier(0.22,1,0.36,1)}
+.P .eg-m{text-align:right;line-height:1.3;min-width:0}
+.P .eg-m b{display:block;font-size:11px;font-weight:700;color:var(--t1);font-variant-numeric:tabular-nums}
+.P .eg-m small{display:block;font-size:9px;color:var(--t2);line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.P .eg-r[data-st="ok"] .eg-ic,.P .eg-r[data-st="ok"] .eg-bar{color:var(--gn)}
+.P .eg-r[data-st="ok"] .eg-ic{color:var(--gn)}
+.P .eg-r[data-st="mid"] .eg-ic,.P .eg-r[data-st="mid"] .eg-bar{color:var(--og)}
+.P .eg-r[data-st="bad"] .eg-ic,.P .eg-r[data-st="bad"] .eg-bar{color:var(--rd)}
+.P .eg-r[data-st="bad"] .eg-m b{color:var(--rd)}
+.P .eg-r[data-st="mid"] .eg-m b{color:var(--og)}
+.P .eg-r[data-st="wait"] .eg-bar{color:var(--t3)}
+/* 检测中: 条纹缓慢移动, 让人知道"在跑"而不是"卡住了" */
+.P .eg-r[data-st="wait"] .eg-bar>i{width:34%!important;background:linear-gradient(90deg,transparent,currentColor,transparent);animation:eg-wait 1.1s linear infinite}
+@keyframes eg-wait{0%{margin-left:-34%}100%{margin-left:100%}}
+.P .eg-chart{margin-top:4px}
+.P #eg-svg{display:block;width:100%;height:104px;overflow:visible}
+.P .eg-grid{stroke:var(--bd);stroke-width:1;stroke-dasharray:3 4;fill:none}
+.P .eg-base{stroke:var(--bd);stroke-width:1;fill:none}
+.P .eg-ln{fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.P .eg-ln.dn{stroke:var(--cy)}
+.P .eg-ln.up{stroke:var(--gn)}
+.P .eg-area{stroke:none}
+.P .eg-legend{display:flex;align-items:center;gap:14px;margin-top:2px;font-size:9px;color:var(--t2)}
+.P .eg-legend i{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.P .eg-legend .ed i{background:var(--cy)}
+.P .eg-legend .eu i{background:var(--gn)}
+.P .eg-legend b{font-size:11px;color:var(--t1);font-weight:700;margin:0 2px;font-variant-numeric:tabular-nums}
+.P .eg-legend small{color:var(--t2);font-size:9px}
+.P #eg-pk{margin-left:auto}
+@media (max-width:560px){
+ .P .eg-win{max-width:100%}
+ .P .eg-r{grid-template-columns:16px minmax(0,1fr) 96px}
+ .P .eg-bar{display:none}
+ .P .eg-ip{font-size:16px}
+ .P #eg-svg{height:88px}
+ /* 三格并排时"网关 · 在线时长"那格放不下(会变成 10.235.70.194 · 1…),
+    窄屏改成两格 + 第三格独占一行, 值不截断 */
+ .P .eg-meta{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .P .eg-meta>div:last-child{grid-column:1/-1}
+}
+
+/* 右栏「出口IP」磁贴: 整格可点(打开 s181 出口信息浮窗)。
+   只有带 data-act 的格子才有 pointer 与焦点环 —— 其它格子是纯展示或悬停浮层, 点了没反应。 */
+.P #dv-ips .tl[data-act]{cursor:pointer}
+.P #dv-ips .tl[data-act]:focus-visible{outline:2px solid var(--ac);outline-offset:2px;border-radius:10px}
+
+/* === s352 LAN 静态地址分配 (.pc-h*) ===
+   在「LAN 口设置」浮窗里, DHCP 表单之后、警告条之前。上面的「保存并应用」只管地址/地址池,
+   这一块增删即时生效, 所以视觉上要能分得开: 用一个内嵌小卡 + 自己的按钮。 */
+.P .pc-hosts{margin-top:14px;border-top:1px solid var(--bd);padding-top:12px}
+.P .pc-hh{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.P .pc-hh>span{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;font-size:10px;font-weight:700;color:var(--t2)}
+.P .pc-hh>span>i{font-size:9px;color:var(--ac)}
+.P .pc-hh small{font-weight:500;color:var(--t3);font-size:9px}
+.P .pc-hadd{margin-left:auto;display:flex;align-items:center;gap:4px;padding:5px 9px;border-radius:8px;border:1px solid var(--bd);background:var(--c2);color:var(--t2);font-size:10px;font-weight:600;font-family:inherit;cursor:pointer}
+.P .pc-hadd:hover:not(:disabled){color:var(--ac);background:rgba(124,92,252,0.12)}
+.P .pc-hadd:disabled{opacity:0.5;cursor:default}
+.P .pc-hl{max-height:150px;overflow-y:auto}
+.P .pc-he{font-size:10px;color:var(--t3);padding:6px 0;line-height:1.4}
+.P .pc-hr{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--bd)}
+.P .pc-hr:first-child{border-top:0}
+.P .pc-hr.off{opacity:0.5}
+.P .pc-hi{min-width:0}
+.P .pc-ht{display:flex;align-items:baseline;gap:8px;min-width:0}
+.P .pc-hi b{display:block;font-size:10px;font-weight:600;color:var(--t1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.P .pc-hi small{display:block;font-size:9px;color:var(--t2);font-family:ui-monospace,monospace;line-height:1.35}
+.P .pc-hip{margin-left:auto;font-size:10px;color:var(--t2);font-family:ui-monospace,monospace;white-space:nowrap}
+.P .pc-hdel{width:22px;height:22px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--t3);font-size:9px;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.P .pc-hdel:hover{background:rgba(248,113,113,0.14);color:var(--rd)}
+.P .pc-hdel.ask{width:auto;padding:0 7px;white-space:nowrap;background:rgba(248,113,113,0.16);color:var(--rd);font-size:9px;font-weight:700}
+.P .pc-hdel.ask::after{content:"确认";margin-left:3px}
+.P .pc-hf{margin-top:10px;padding:10px 11px;border-radius:10px;background:var(--c2)}
+.P .pc-ha{display:flex;gap:8px;margin-top:2px}
+.P .pc-ha button{flex:1;padding:8px;border-radius:8px;border:1px solid var(--bd);background:var(--c1);color:var(--t2);font-size:11px;font-weight:600;font-family:inherit;cursor:pointer}
+.P .pc-ha button.pri{border-color:transparent;background:linear-gradient(135deg,#7c5cfc,#a78bfa);color:#fff}
+.P .pc-ha button:disabled{opacity:0.6;cursor:default}
+.P .pc-hm{font-size:9px;line-height:1.4;margin-top:7px;color:var(--t2);display:none}
+.P .pc-hm.show{display:block}
+.P .pc-hm.bad{color:var(--rd)}

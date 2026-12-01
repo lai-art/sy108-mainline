@@ -720,7 +720,11 @@ var pcLanOld='',pcLanDhcp=true;
 function pcDhcp(){
  if(pcBusy.l)return;pcLanDhcp=!pcLanDhcp;
  wfmEl('pcl-sw').setAttribute('aria-checked',pcLanDhcp?'true':'false');
- wfmEl('pcl-dh').hidden=!pcLanDhcp;pcLanSync();
+ wfmEl('pcl-dh').hidden=!pcLanDhcp;
+ /* DHCP 服务器关掉之后静态绑定没有意义(dnsmasq 不在这段配置上跑了),
+    跟着一起收起来, 免得用户以为还在生效 */
+ var hw=wfmEl('pcl-hw');if(hw)hw.hidden=!pcLanDhcp;
+ pcLanSync();
 }
 /* 地址池预览: 按「网络地址 + 起始」算出第一个和最后一个,超出网段就提示 */
 function pcLanSync(){
@@ -737,16 +741,26 @@ function pcLanOpen(){
  var my=++pcSeq,b=wfmEl('pcl-done-b');
  b.textContent='完成';b.onclick=function(){pcClose('l');};
  wfmEl('pcl-sub').textContent='读取当前配置…';wfmEl('pcl-ok').disabled=true;
+ wfmEl('pcl-hosts').innerHTML='<div class="pc-he">读取中…</div>';wfmEl('pcl-hadd').disabled=true;
  XHR.get(PC_URL.lg,{},function(x,d){
   if(my!==pcSeq)return;
-  if(!d||!d.ok){wfmEl('pcl-sub').textContent=(d&&d.error)||'读取失败，请稍后重试';return;}
+  if(!d||!d.ok){
+   wfmEl('pcl-sub').textContent=(d&&d.error)||'读取失败，请稍后重试';
+   /* 读不到配置就不让加绑定: 没有网段信息, 只能瞎填一个 IP */
+   wfmEl('pcl-hosts').innerHTML='<div class="pc-he">读取失败，暂时不能编辑绑定。</div>';
+   return;
+  }
   pcLanOld=d.ipaddr;pcLanDhcp=!!d.dhcp;
   wfmEl('pcl-sub').textContent='当前地址 '+d.ipaddr+(d.dhcp?' · DHCP 已开启':' · DHCP 已关闭');
   wfmEl('pcl-ip').value=d.ipaddr;wfmEl('pcl-mask').value=d.netmask||'255.255.255.0';
   wfmEl('pcl-start').value=d.start;wfmEl('pcl-limit').value=d.limit;
   var sel=wfmEl('pcl-lease');sel.value=d.leasetime;if(sel.value!==d.leasetime)sel.value='12h';
   wfmEl('pcl-sw').setAttribute('aria-checked',pcLanDhcp?'true':'false');wfmEl('pcl-dh').hidden=!pcLanDhcp;
+  var hw=wfmEl('pcl-hw');if(hw)hw.hidden=!pcLanDhcp;
   pcLanSync();wfmEl('pcl-ok').disabled=false;
+  pcHostForm(0);pcHostMsg('');
+  pcHostRows(d.hosts||[]);
+  wfmEl('pcl-hadd').disabled=false;
  });
 }
 function pcLanCheck(f){
@@ -792,8 +806,106 @@ function pcLanSave(){
   wfmEl('pcl-win').classList.add('done');
  });
 }
+
+/* ---- 静态地址分配 (s352) ----
+   列表 + 添加 + 删除，写的是 /etc/config/dhcp 的 host 段（和 LuCI「网络 → DHCP/DNS →
+   静态地址分配」同一份配置）。这一块和上面的地址/地址池表单**不是同一个事务**：
+   上面的「保存并应用」不碰绑定，这里的增删立即生效（后端重启 dnsmasq，约 1 秒，
+   不会断网也不会让 br-usb 重新拿地址）。 */
+var pcHosts=[];
+function pcHostMsg(msg,bad){
+ var e=wfmEl('pcl-h-msg');if(!e)return;
+ e.textContent=msg||'';e.className='pc-hm'+(bad?' bad':'')+(msg?' show':'');
+}
+function pcHostRows(list){
+ var box=wfmEl('pcl-hosts');if(!box)return;
+ pcHosts=list||[];
+ if(!pcHosts.length){
+  box.innerHTML='<div class="pc-he">还没有绑定。添加后，指定设备每次都会拿到同一个 IP。</div>';
+  return;
+ }
+ var h='',i,x;
+ for(i=0;i<pcHosts.length;i++){
+  x=pcHosts[i];
+  h+='<div class="pc-hr'+(x.enable?'':' off')+'" data-id="'+esc(x.id)+'">'+
+   '<div class="pc-hi"><span class="pc-ht"><b>'+esc(x.name||x.mac)+'</b><span class="pc-hip">'+esc(x.ip)+'</span></span>'+
+   '<small>'+esc(x.mac)+'</small></div>'+
+   '<button type="button" class="pc-hdel" data-id="'+esc(x.id)+'" title="删除这条绑定" aria-label="删除 '+esc(x.ip)+' 的绑定"><i class="fas fa-trash-alt" aria-hidden="true"></i></button>'+
+   '</div>';
+ }
+ box.innerHTML=h;
+}
+function pcHostForm(on){
+ var f=wfmEl('pcl-hform');if(!f)return;
+ if(!on){
+  f.hidden=true;
+  wfmEl('pcl-h-name').value='';wfmEl('pcl-h-mac').value='';wfmEl('pcl-h-ip').value='';
+  pcHostMsg('');
+  return;
+ }
+ f.hidden=false;
+ /* 占位里的默认 IP 按当前网段给一个，省得用户自己算：取 .100 起的第一个空位 */
+ var ip=wfmEl('pcl-ip').value.trim(),n=pcIp4(ip),b=pcBits(wfmEl('pcl-mask').value.trim());
+ var ph=wfmEl('pcl-h-ip');
+ if(n!==null&&b>=16&&b<=30){
+  var base=Math.floor(n/Math.pow(2,32-b))*Math.pow(2,32-b),used={},i;
+  for(i=0;i<pcHosts.length;i++)used[pcHosts[i].ip]=1;
+  for(i=100;i<250;i++){
+   var cand=[Math.floor((base+i)/16777216)%256,Math.floor((base+i)/65536)%256,Math.floor((base+i)/256)%256,(base+i)%256].join('.');
+   if(!used[cand]){ph.setAttribute('placeholder',cand);break;}
+  }
+ }
+ wfmEl('pcl-h-mac').focus();
+}
+function pcHostAdd(){
+ if(pcBusy.h)return;
+ var name=wfmEl('pcl-h-name').value.trim(),mac=wfmEl('pcl-h-mac').value.trim().toLowerCase(),ip=wfmEl('pcl-h-ip').value.trim();
+ if(!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(mac)){pcHostMsg('MAC 地址格式不对，应形如 aa:bb:cc:dd:ee:ff',1);wfmEl('pcl-h-mac').focus();return;}
+ if(pcIp4(ip)===null){pcHostMsg('IP 地址格式不对，四段都要在 0~255 之间',1);wfmEl('pcl-h-ip').focus();return;}
+ if(name!==''&&!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(name)){pcHostMsg('名称只能用字母、数字、点、横线、下划线，且以字母或数字开头',1);wfmEl('pcl-h-name').focus();return;}
+ pcBusy.h=true;
+ var ok=wfmEl('pcl-h-ok');ok.disabled=true;ok.innerHTML='<i class="fas fa-spinner fa-spin"></i> 正在添加…';
+ pcHostMsg('');
+ pcPost('/cgi-bin/luci/admin/modem/lan_host_add',{name:name,mac:mac,ip:ip},function(rv,st){
+  pcBusy.h=false;ok.disabled=false;ok.innerHTML='添加绑定';
+  if(st===403){pcHostMsg('会话已过期，请刷新页面后重试。',1);return;}
+  if(st===0){pcHostMsg('没有收到路由器的回应。',1);return;}
+  if(!rv||!rv.ok){pcHostMsg((rv&&rv.error)||('添加失败（HTTP '+st+'）'),1);return;}
+  pcHostRows(rv.hosts||[]);
+  pcHostForm(0);
+  pcHostMsg('已添加，DHCP 正在重新加载（约 1 秒后生效）。',0);
+ });
+}
+function pcHostDel(id,btn){
+ if(pcBusy.h)return;
+ /* 两步确认: 第一次点变成"确认删除", 4 秒内再点才真删。
+    绑定删错了要重新输一遍 MAC, 比多一次点击贵得多。 */
+ if(btn.getAttribute('data-ask')!=='1'){
+  btn.setAttribute('data-ask','1');btn.classList.add('ask');btn.title='再点一次确认删除';
+  setTimeout(function(){btn.removeAttribute('data-ask');btn.classList.remove('ask');btn.title='删除这条绑定';},4000);
+  return;
+ }
+ btn.removeAttribute('data-ask');btn.classList.remove('ask');
+ pcBusy.h=true;
+ pcPost('/cgi-bin/luci/admin/modem/lan_host_del',{id:id},function(rv,st){
+  pcBusy.h=false;
+  if(st===403){pcHostMsg('会话已过期，请刷新页面后重试。',1);return;}
+  if(!rv||!rv.ok){pcHostMsg((rv&&rv.error)||('删除失败（HTTP '+st+'）'),1);return;}
+  pcHostRows(rv.hosts||[]);
+  pcHostMsg('已删除，DHCP 正在重新加载（约 1 秒后生效）。',0);
+ });
+}
+/* 列表用委托: 行是每次重渲染出来的, 逐个绑 onclick 会在重渲染后失效 */
+document.addEventListener('click',function(e){
+ var t=e.target&&e.target.closest?e.target.closest('#pcl-hosts .pc-hdel'):null;
+ if(!t)return;
+ e.preventDefault();
+ pcHostDel(t.getAttribute('data-id'),t);
+});
+
 window.pcWanOpen=pcWanOpen;window.pcLanOpen=pcLanOpen;window.pcClose=pcClose;window.pcProto=pcProto;window.pcEye=pcEye;
 window.pcWanSave=pcWanSave;window.pcLanSave=pcLanSave;window.pcDhcp=pcDhcp;window.pcLanSync=pcLanSync;
+window.pcHostForm=pcHostForm;window.pcHostAdd=pcHostAdd;window.pcHostDel=pcHostDel;
 
 /* Esc 关窗: 浮窗类控件的常规约定。挂在 document 上一次就够,
    没开的时候 classList 判断直接短路。 */
@@ -1172,13 +1284,15 @@ function wlbRefreshBadge(){
    动画参考常见的内存清理: 数字先从当前占用飙到 0(视觉上"清空"), 再升到释放后的
    真实占用, 圆环同步扫动, 结束 toast 报回收量。
 
-   圆环平时显示的是"剩余%", 这里动画按"占用%"叙事(0=已清空更直观), 所以动画期间
-   把中心小标签临时改成"占用", 并置 window.MRT_MEMCLEAN=1 挡住 dev() 那轮把数字冲掉;
-   动画收尾时复位标签、撤门控, 交回正常轮询。 */
+   圆环口径 s216 起是"占用%"(原来显示剩余%, 与页面其它指标读法相反), 正好和这段动画
+   的叙事对齐: 数字从当前占用掉到 0(视觉上"清空"), 再升到释放后的真实占用, 圆环同步扫动,
+   结束 toast 报回收量。动画期间只置 window.MRT_MEMCLEAN=1 挡住 dev() 那轮把数字冲掉,
+   动画结束撤门控交回正常轮询 —— 口径统一之后不再需要临时改中心标签。 */
 var memCleanBusy=false;
 function memSetRing(usedPct){
- /* 圆环的 .ga-fg 用 rng() 画: rng 的入参是"进度百分比", 平时喂剩余%。
-    清理动画按占用叙事, 进度条也画占用(越满=占用越高), 配色按占用高低红/黄/绿反过来。 */
+ /* 圆环的 .ga-fg 用 rng() 画, 入参是"进度百分比"。s216 起这个百分比就是占用%,
+     和 dev() 每轮画的是同一个口径, 所以清理动画结束后不需要再切回别的值。
+     配色按占用高低红/黄/绿, 与 dev() 里的分档必须一致(改一处就得改两处)。 */
  var g=document.getElementById('g-mem');
  var col=usedPct>=80?'#f87171':usedPct>=55?'#fbbf24':'#34d399';
  rng(g,usedPct,col);
@@ -1198,11 +1312,10 @@ function memClean(){
  if(memCleanBusy)return;
  memCleanBusy=true;window.MRT_MEMCLEAN=1;
  var gm=document.getElementById('ga-mem'),v=document.getElementById('gv-mem');
- var sEl=gm?gm.querySelector('.ga-s'):null,sOld=sEl?sEl.textContent:'';
- /* 当前占用% = 100 - 剩余%(圆环现在显示的是剩余) */
- var curRemain=parseInt(v?v.textContent:'')||0,curUsed=Math.max(0,Math.min(100,100-curRemain));
+ /* s216: 圆环已经是"占用%"口径, 数字直接就是当前占用, 不再换算。
+   标签也不必临时改成"占用"——它一直就是"占用", 这里只在动画期间把 .ga-s 稳住。 */
+ var curUsed=Math.max(0,Math.min(100,parseInt(v?v.textContent:'')||0));
  if(gm)gm.classList.add('mem-cleaning');
- if(sEl)sEl.textContent='占用';
  /* 第一段: 当前占用 → 0(视觉清空), 同时请求后端真正清理 */
  var resp=null;
  XHR.get('/cgi-bin/luci/admin/fancontrol/memfree',{},function(x,d){resp=d||{};});
@@ -1214,12 +1327,9 @@ function memClean(){
     var after=(resp&&resp.ok&&typeof resp.after==='number')?resp.after:curUsed;
     var freed=(resp&&resp.ok&&resp.freed_kib)?resp.freed_kib:0;
     memAnimTo(0,after,'占用',function(){
-     /* 收尾: 标签还原"剩余", 数字/圆环切回剩余口径, 撤门控交回轮询 */
-     if(sEl)sEl.textContent=sOld||'剩余';
-     var remain=100-after;
-     if(v)v.textContent=remain+'%';
-     memSetRing(after); /* 保持占用配色一帧, 下轮 dev() 会用剩余口径重画 */
-     rng(document.getElementById('g-mem'),remain); /* 立即切回剩余进度, 配色下轮刷新 */
+     /* 收尾: 数字与圆环就停在"占用"口径上, 撤门控交回轮询(它下一轮会画同一个数) */
+     if(v)v.textContent=after+'%';
+     memSetRing(after);
      if(gm)gm.classList.remove('mem-cleaning');
      window.MRT_MEMCLEAN=0;memCleanBusy=false;
      if(resp&&resp.ok){
@@ -1736,8 +1846,16 @@ if(window._chart&&d["WAN下行字节"]&&d["WAN上行字节"]){window._chart.push
    没插卡时会跟蜂窝一起被 .hid 隐藏(真缺陷), 现已改由设备总览的连接信息出。 */
 let cpu=parseInt(d["CPU占用"])||0;av(document.getElementById('gv-cpu'),cpu,'%');rng(document.getElementById('g-cpu'),cpu);
 /* s63 第3项: 内存清理动画进行时(memClean), 别让这轮轮询把圆环数字冲掉 —— 动画
-   自己会在结束时用最新值收尾。门控只盖内存这一格, CPU/温度照常刷。 */
-let mem=parseInt(d["剩余内存百分比"])||0;if(!window.MRT_MEMCLEAN){av(document.getElementById('gv-mem'),mem,'%');rng(document.getElementById('g-mem'),mem);}
+   自己会在结束时用最新值收尾。门控只盖内存这一格, CPU/温度照常刷。
+   s216: 圆环口径由「剩余%」改成「占用%」——和 CPU 负载、存储占用、温度、信号强度
+   同一套"越满越糟"的读法, 不用每次都在脑子里做 100-x。后端仍只给剩余百分比,
+   减法在这里做: 后端字段名是 mwrt 的既有契约("剩余内存百分比"), 改后端要动前端所有取值点。 */
+const memRem=parseInt(d["剩余内存百分比"]);
+if(!window.MRT_MEMCLEAN&&!isNaN(memRem)){
+ const memUsed=Math.max(0,Math.min(100,100-memRem));
+ av(document.getElementById('gv-mem'),memUsed,'%');
+ rng(document.getElementById('g-mem'),memUsed,memUsed>=80?'#f87171':memUsed>=55?'#fbbf24':'#34d399');
+}
 /* 内存卡内环 = 虚拟内存(swap)已用%, 后端 d["虚拟内存"] 全是 KiB, 没挂 swap 就没这个键(撤掉 .sw)。
    内环半径 31, 周长和外环的 C 不同, 所以不走 rng()。绝对值/zram/SD 明细在悬停浮层里(MRT_POP)。 */
 {const gm=document.getElementById('ga-mem'),sw=d["虚拟内存"],on=!!(sw&&sw.total>0);
@@ -2059,6 +2177,10 @@ function tlSet(box,list,em){
   cl='tl'+(t.cls?' '+t.cls:'');if(el._c!==cl){el.className=cl;el._c=cl;}
   if(t.pop)el.setAttribute('data-pop',t.pop);else el.removeAttribute('data-pop');
   el.setAttribute('data-lv',t.lv||0);
+  /* act: 整格可点(不只是悬停浮层)。目前只有「出口IP」用 —— 点开 s181 出口信息浮窗。
+     没有 act 的格子要把 role/tabindex 撤干净, 否则 tab 顺序里会多出一堆点不动的按钮。 */
+  if(t.act){el.setAttribute('data-act',t.act);el.setAttribute('role','button');el.setAttribute('tabindex','0');}
+  else if(el.hasAttribute('data-act')){el.removeAttribute('data-act');el.removeAttribute('role');el.removeAttribute('tabindex');}
   if(t.sc&&el._sc!==t.sc){el.style.setProperty('--sc',t.sc);el._sc=t.sc;}
   ic=el.firstChild.firstChild;lb=ic.nextSibling;xs=lb.nextSibling;vv=el.children[1];
   cl='tl-i fas '+t.ic;if(ic._c!==cl){ic.className=cl;ic._c=cl;}
@@ -2761,7 +2883,7 @@ function render(d){
  /* s93: 标题「出口IP」, 右角一枚小图标标出出口走的方式(蜂窝/WiFi 桥接/有线/手机共享), 图标同 NETK, 悬停有文字; s124: 子网前缀挪进右上角小字, 数值只留四段数字 */
  var egk=NETK[(d.egress||{}).kind]&&d.egress.kind!=='none'?NETK[d.egress.kind]:null;
  var wpf=parseInt(d.wan_pfx,10);
- if(d.wan_ip)ips.push({k:'ip',ic:'fa-globe',lb:'出口IP',cls:'ip fl',sc:'calc(100cqi / '+units.toFixed(2)+')',
+ if(d.wan_ip)ips.push({k:'ip',ic:'fa-globe',lb:'出口IP',cls:'ip fl',act:'egress',sc:'calc(100cqi / '+units.toFixed(2)+')',
   x:(wpf>0&&wpf<=32?'<em>/'+wpf+'</em>':'')+(egk?'<span class="ek" title="出口方式：'+egk[1]+'" aria-label="'+egk[1]+'"><i class="'+egk[0]+'"></i></span>':''),
   v:ipx(d.wan_ip,0),b:[100],bt:[egk?egk[1]:'已联网']});
  /* s64: 硬件加速 HNAT: 加速类型 + PPE 绑定占比, 点开看详情; Full Cone NAT(全锥)= 游戏加速, 单独点出来。数据来自 HNAT_D(hnatFetch 5 秒一轮)。
@@ -3909,7 +4031,8 @@ function rCpu(d){
 }
 function rMem(d){
  var pm=d["物理内存"],sw=d["虚拟内存"],fr=parseInt(d["剩余内存百分比"]),g='',f='';
- var o=head('fa-memory','内存',isNaN(fr)?'':'剩余 '+fr+'%');
+ /* s216: 头部和圆环同口径(占用%)。物理内存那段本来就用 used/total 画条, 两边对得上。 */
+ var o=head('fa-memory','内存',isNaN(fr)?'':'占用 '+(100-fr)+'%');
  if(pm&&pm.total>0){var u=pm.total-pm.avail;g+='<span class="gp-k">物理内存</span>'+bar(u/pm.total*100)+'<span class="gp-v">'+sz(u)+'<small>/ '+sz(pm.total)+'</small></span>';}
  if(sw&&sw.total>0){
   g+='<span class="gp-k">虚拟内存</span>'+bar(sw.used/sw.total*100,'c2')+'<span class="gp-v">'+sz(sw.used)+'<small>/ '+sz(sw.total)+'</small></span>';
@@ -5011,8 +5134,10 @@ window.MRT_POP={upd:function(){if(cur)render();},open:open,close:close};
  }
  function gStart(){
   if(!G||G.mode===1)return;
+  /* 圆环口径是"占用%"(s216 起), 所以这里直接用读数, 不再 100-x。
+     memClean() 先加 class 再动数字, 这一刻读到的仍是清理前的占用。 */
   var v=document.getElementById('gv-mem'),rem=parseInt(v?v.textContent:'');
-  G.used=isFinite(rem)?clamp((100-rem)/100,0,1):0.5;
+  G.used=isFinite(rem)?clamp(rem/100,0,1):0.5;
   fit(G);G.cen=gCenter();G.mode=1;G.tm=0;G.acc=0;G.rp.length=0;
  }
  function gEnd(){
@@ -5333,4 +5458,413 @@ window.pwmOpen=function(){if(window.mwrtPortSw)mwrtPortSw.open();};
  },true);
  document.addEventListener('keydown',function(e){if(e.key==='Escape')close();});
  window.ncfgOpen=open;window.ncfgClose=close;window.ncfgSave=save;window.ncfgBand=band;
+})();
+
+/* === s181 出口信息浮窗 =====================================================
+   点右栏「出口IP」磁贴打开（磁贴由 portsDraw 的 ips 数组生成，k='ip'，带 data-act="egress"）。
+   内容三块：出口地址与归属 / 六站点连通性 / 近 60 秒速率曲线。
+
+   三条必须守住的约束（原版 mwrt 的注释里也写了，这里再写一遍，防止以后被"优化"掉）：
+   1) 探测只在开窗时发起，关窗立即 abort。关掉之后这个页面不再有任何后台请求 ——
+      否则一个常开的首页会 4 秒一轮打六个外网域名，蜂窝流量和电量都受不了。
+   2) 速率曲线吃首页已有的 router3d-data（1.8 秒一轮，wan_rx/wan_tx 是累计字节），
+      不额外发请求；窗口关着就完全不采样。
+   3) 页面不可见（切标签、锁屏）时停止采样与重绘，回来再继续。
+
+   与其它浮窗一致的写法：自己一个 IIFE、自己的 $()/esc()，不复用外面的同名函数 ——
+   这个文件里每段都是这么隔离的，混用会在合并时静默取到别人的实现。
+*/
+(function(){
+'use strict';
+
+function $(i){return document.getElementById(i);}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function tx(el,t){if(el&&el.textContent!==t)el.textContent=t;}
+
+var PROBE='/cgi-bin/luci/admin/modem/egress_probe';
+
+/* 目标清单。前四个是国内（用来区分"整体断网"和"只是墙外不通"），
+   后两个是境外，cf 直接走 IP 所以没有 DNS 段 —— 能连上就说明"域名解析坏了"而不是"网断了"。 */
+/* 图标类名写全前缀：这是 Font Awesome 5.15，品牌图标(fa-qq/fa-youtube/fa-google)必须用 fab，
+   在行里统一拼 "fas " 会让它们变成方块。 */
+var TARGETS=[
+ ['ali','阿里云','www.aliyun.com','fas fa-cloud'],
+ ['bd','百度','www.baidu.com','fas fa-paw'],
+ ['qq','腾讯','www.qq.com','fab fa-qq'],
+ ['yt','YouTube','www.youtube.com','fab fa-youtube'],
+ ['gg','Google','www.google.com','fab fa-google'],
+ ['cf','Cloudflare','1.1.1.1','fas fa-shield-alt']];
+
+var KIND={cell:'蜂窝网络',wired:'有线网络',wifi:'WiFi 桥接',tether:'手机共享',none:'未联网',
+ f50:'中兴 F50 · 5G CPE',ak68:'外接 AK68'};
+var ISP_COLOR={'电信':'#1d6fe5','联通':'#e8383d','移动':'#13a1e0','广电':'#c9252c',
+ '教育网':'#16a34a','铁通':'#0ea5a4','鹏博士':'#7c5cfc','长城宽带':'#f59e0b'};
+/* curl 退出码的中文说法。6/7/28/35 是最常见的四种，其余给"错误码 n" */
+var RC={6:'域名解析失败',7:'连接失败',28:'超时',35:'TLS 握手失败',51:'证书校验失败',
+ 52:'服务端无响应',56:'连接被重置',60:'证书校验失败',
+ /* 这两个是自己造的码, 不是 curl 的: 后端没回包 / 后端没给这一项 */
+ '-1':'无数据','-100':'未检测'};
+
+var seq=0,cur=null,res={},pub=null,isOpen=false,probing=false;
+
+function rate(b){
+ b=+b||0;
+ if(b>=1048576)return [(b/1048576).toFixed(b>=10485760?0:1),'MB/s'];
+ if(b>=1024)return [String(Math.round(b/1024)),'KB/s'];
+ return [String(Math.round(b)),'B/s'];
+}
+function upTxt(u){
+ u=parseInt(u,10)||0;
+ if(u<=0)return '--';
+ var d=Math.floor(u/86400),h=Math.floor(u%86400/3600),m=Math.floor(u%3600/60);
+ if(d>0)return d+' 天 '+h+' 时';
+ if(h>0)return h+' 时 '+m+' 分';
+ return m+' 分';
+}
+
+/* ---------- 头部与元信息 ---------- */
+function hero(){
+ var d=window.MRT_R3D||{},e=d.egress||{},ip=$('eg-ip'),sub=$('eg-sub'),lg=$('eg-logo');
+ if(pub&&pub.ip){
+  tx(ip,pub.ip);
+  var line=[];
+  if(pub.place)line.push(pub.place);
+  if(pub.isp)line.push('中国'+pub.isp);
+  tx(sub,line.length?line.join(' · '):'公网出口归属未知');
+ }
+ else if(d.wan_ip){
+  var pf=parseInt(d.wan_pfx,10);
+  tx(ip,d.wan_ip+((pf>0&&pf<=32)?' / '+pf:''));
+  /* 探测中就先说在探测 —— 直接写"接口地址"会让人以为这行是最终结果 */
+  tx(sub,probing?'正在探测公网归属…':'接口地址 · 蜂窝侧是运营商 CGNAT，不是公网出口');
+ }
+ else{
+  tx(ip,'未获取到出口地址');
+  tx(sub,'设备当前没有默认路由');
+ }
+ if(lg){
+  var c=(pub&&pub.isp&&ISP_COLOR[pub.isp])?ISP_COLOR[pub.isp]:'';
+  lg.style.setProperty('--eg',c||'#7c5cfc');
+  var h=c?esc(pub.isp.slice(0,2)):'<i class="fas '+((e.kind&&e.kind!=='none')?'fa-globe':'fa-unlink')+'"></i>';
+  if(lg._h!==h){lg.innerHTML=h;lg._h=h;}
+ }
+}
+function meta(){
+ var d=window.MRT_R3D||{},e=d.egress||{},k=e.kind||'none';
+ tx($('eg-kind'),KIND[k]||'--');
+ tx($('eg-dev'),e.dev||'--');
+ tx($('eg-gw'),(e.gw||'--')+(d.uptime!=null?' · '+upTxt(d.uptime):''));
+}
+
+/* ---------- 六行结果 ---------- */
+/* 行只建一次，之后只改 class/宽度/文字：整块 innerHTML 重建会让进度条的
+   transition 每次都从头开始，看起来像"一直在重新检测"。 */
+function rowsInit(){
+ var box=$('eg-rows');if(!box)return;
+ var h='',i,t;
+ for(i=0;i<TARGETS.length;i++){
+  t=TARGETS[i];
+  h+='<div class="eg-r" id="egr-'+t[0]+'" data-st="wait">'+
+   '<i class="eg-ic '+t[3]+'" aria-hidden="true"></i>'+
+   '<div class="eg-n"><b>'+esc(t[1])+'</b><small>'+esc(t[2])+'</small></div>'+
+   '<div class="eg-bar"><i></i></div>'+
+   '<div class="eg-m"><b>--</b><small>检测中</small></div></div>';
+ }
+ box.innerHTML=h;
+}
+function row(r,t){
+ var el=$('egr-'+t[0]);if(!el)return;
+ var st='wait',ms='--',sub='检测中',w=0,v;
+ if(r){
+  if(r.ok){
+   v=r.rtt||r.ttfb||r.total||0;
+   st=v<80?'ok':(v<200?'mid':'bad');
+   ms=v+' ms';
+   w=Math.max(6,Math.min(100,v/2));   /* 200ms 以上条就满了, 再长没有区分度 */
+   /* 行里只放"首包", 完整分段(DNS/TCP/TLS)进 title —— 122px 的列放不下三段,
+      硬塞会被 ellipsis 切掉一半, 看起来像数据坏了。 */
+   sub='首包 '+r.ttfb+'ms';
+  }else{
+   st='bad';ms='失败';sub=RC[r.rc]||('错误码 '+r.rc);
+  }
+ }
+ el.setAttribute('data-st',st);
+ el.title=r?('DNS '+r.dns+'ms · TCP '+r.tcp+'ms · TLS '+r.tls+'ms · 首包 '+r.ttfb+'ms · 合计 '+r.total+'ms'+(r.code?' · HTTP '+r.code:'')):'';
+ var bar=el.querySelector('.eg-bar i');if(bar)bar.style.width=w+'%';
+ tx(el.querySelector('.eg-m b'),ms);
+ tx(el.querySelector('.eg-m small'),sub);
+}
+function sum(running){
+ var ok=0,n=0,tot=0,none=0,i,r,chip=$('eg-chip');
+ for(i=0;i<TARGETS.length;i++){
+  r=res[TARGETS[i][0]];
+  if(r){
+   n++;
+   if(r.ok){ok++;tot+=(r.rtt||r.ttfb||r.total||0);}
+   /* rc=-100 是"后端没回包"的自造码, 见 run() 的失败分支 */
+   if(r.rc===-100)none++;
+  }
+ }
+ tx($('eg-sum'),(running&&!n)?'检测中…':('可达 '+ok+'/'+TARGETS.length+(ok?' · 平均 '+Math.round(tot/ok)+' ms':'')));
+ if(chip){
+  if(running||!n){
+   /* 没跑完就一律"检测中"。注意这里不能写 chip.className='eg-chip '+... 之外的东西,
+      .eg-chip 是基础样式, 掉了就只剩裸文字 */
+   chip.className='eg-chip';chip.textContent='检测中';
+  }else if(!ok){
+   /* 六项全是 -100 说明后端根本没回, 那是"没测成"而不是"断网" —— 说成断网会误导排障 */
+   chip.className='eg-chip bad';
+   chip.textContent=(none===TARGETS.length)?'检测失败':'无法联网';
+  }
+  else if(ok===TARGETS.length){chip.className='eg-chip ok';chip.textContent='网络正常';}
+  else{chip.className='eg-chip mid';chip.textContent='部分可达';}
+ }
+ var rt=$('eg-rt');if(rt)rt.disabled=!!running;
+}
+
+/* ---------- 探测 ---------- */
+function abort(){
+ if(cur){try{cur.abort();}catch(e){}cur=null;}
+}
+function run(fresh){
+ abort();
+ var my=++seq,i;
+ res={};pub=null;probing=true;
+ rowsInit();sum(true);
+ var lg=$('eg-logo');if(lg){lg._h='';}
+ hero();meta();
+
+ var x=new XMLHttpRequest();
+ cur=x;
+ x.open('GET',PROBE+(fresh?'?fresh=1':'?_='+Date.now()),true);
+ x.timeout=15000;
+ x.onreadystatechange=function(){
+  if(x.readyState!==4)return;
+  if(cur!==x)return;      /* 已经被 abort() 换掉的旧请求, 结果直接扔 */
+  cur=null;
+  if(my!==seq)return;
+  var rv=null;
+  try{rv=JSON.parse(x.responseText);}catch(e){rv=null;}
+  if(!rv||rv.ok!==true){
+   /* 整窗失败和"某个站点失败"是两件事: 这里连后端都没回, 六行统一给"未检测到"
+      而不是留一堆"检测中" —— 留着的转圈会让人一直等下去。 */
+   probing=false;
+   for(i=0;i<TARGETS.length;i++){res[TARGETS[i][0]]={ok:false,rc:-100};row(res[TARGETS[i][0]],TARGETS[i]);}
+   sum(false);
+   tx($('eg-sum'),'检测失败 · 探测接口不可用（HTTP '+x.status+'）');
+   hero();
+   return;
+  }
+  var tg=rv.targets||{},t,r;
+  for(i=0;i<TARGETS.length;i++){
+   t=TARGETS[i];
+   r=tg[t[0]]||{ok:false,rc:-1};
+   res[t[0]]=r;row(r,t);
+  }
+  sum(false);
+  pub=rv.pub||null;
+  probing=false;
+  hero();meta();
+ }
+ x.send(null);
+}
+
+/* ---------- 速率曲线 ----------
+   和首页「WAN 流量」图不同, 这里要的是"最近一分钟的形状", 所以横轴是真实时间:
+   60 秒铺满整个宽度, 每秒左移, 右缘取"当前时间往前 2.4 秒"(永远有点可插值)。
+   显示值做 1-2-1 加权 + 指数缓动(时间常数 400ms), 纵轴上沿 0.7 秒时间常数拉伸,
+   这样尖峰不会让整条线突然被压扁。 */
+var CH={pts:[],raf:0,last:0,hi:8192,init:0,w:0,h:0,tm:0,lastS:null};
+var WIN=60000,DLY=2400,PAD=7;
+
+function svgInit(){
+ var s=$('eg-svg');if(!s||s._ok)return s;
+ s.innerHTML='<defs>'+
+  '<linearGradient id="egd-d" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#22d3ee" stop-opacity="0.30"/><stop offset="1" stop-color="#22d3ee" stop-opacity="0"/></linearGradient>'+
+  '<linearGradient id="egd-u" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34d399" stop-opacity="0.22"/><stop offset="1" stop-color="#34d399" stop-opacity="0"/></linearGradient>'+
+  '</defs>'+
+  '<path class="eg-grid" id="eg-g1"/><path class="eg-grid" id="eg-g2"/><path class="eg-base" id="eg-b"/>'+
+  '<path class="eg-area" id="eg-ad" fill="url(#egd-d)"/><path class="eg-area" id="eg-au" fill="url(#egd-u)"/>'+
+  '<path class="eg-ln dn" id="eg-ld"/><path class="eg-ln up" id="eg-lu"/>';
+ s._ok=1;
+ return s;
+}
+
+/* 单调三次 Hermite: 控制点取三点加权, 斜率同号才插值, 否则压平 ——
+   避免普通三次样条在"0 和 500K 之间"过冲出难看的尖角。 */
+function smoothPath(X,Y){
+ var n=X.length;
+ if(n<2)return '';
+ var H=[],D=[],M=[],j,d,k;
+ for(j=0;j<n-1;j++){H[j]=X[j+1]-X[j];D[j]=(Y[j+1]-Y[j])/(H[j]||1e-6);}
+ for(j=0;j<n;j++){
+  if(j===0)M[j]=D[0];
+  else if(j===n-1)M[j]=D[n-2];
+  else if(D[j-1]*D[j]<=0)M[j]=0;
+  else M[j]=3*(H[j-1]+H[j])/((2*H[j]+H[j-1])/D[j-1]+(H[j]+2*H[j-1])/D[j]);
+ }
+ d='M'+X[0].toFixed(1)+' '+Y[0].toFixed(1);
+ for(j=0;j<n-1;j++){
+  k=H[j]/3;
+  d+='C'+(X[j]+k).toFixed(1)+' '+(Y[j]+M[j]*k).toFixed(1)+' '+
+     (X[j+1]-k).toFixed(1)+' '+(Y[j+1]-M[j+1]*k).toFixed(1)+' '+
+     X[j+1].toFixed(1)+' '+Y[j+1].toFixed(1);
+ }
+ return d;
+}
+
+function drawLine(key,now,W,H0,ln,ar){
+ var P=CH.pts,n=P.length;
+ if(!n||!ln||!ar)return;
+ var rt=now-DLY,pps=W/WIN,hh=H0-PAD*2,X=[],Y=[],j,d,m;
+ for(j=0;j<n;j++){
+  X.push(W-(rt-P[j].t)*pps);
+  Y.push(H0-PAD-Math.min(1,P[j][key]/CH.hi)*hh);
+ }
+ /* 两头各补一个点延伸出画布, 曲线才不会在边缘突然断掉 */
+ if(X[n-1]<W+8){X.push(W+40);Y.push(Y[n-1]);}
+ if(X[0]>-8){X.unshift(-40);Y.unshift(Y[0]);}
+ d=smoothPath(X,Y);
+ if(!d)return;
+ m=X.length-1;
+ ln.setAttribute('d',d);
+ ar.setAttribute('d',d+'L'+X[m].toFixed(1)+' '+H0.toFixed(1)+'L'+X[0].toFixed(1)+' '+H0.toFixed(1)+'Z');
+}
+
+function draw(now){
+ var s=svgInit();if(!s)return;
+ var W=s.clientWidth,H0=s.clientHeight;
+ if(!W||!H0)return;
+ if(W!==CH.w||H0!==CH.h){
+  CH.w=W;CH.h=H0;
+  s.setAttribute('viewBox','0 0 '+W+' '+H0);
+  var b=$('eg-b'),g1=$('eg-g1'),g2=$('eg-g2');
+  if(b)b.setAttribute('d','M0 '+(H0-0.5)+'H'+W);
+  if(g1)g1.setAttribute('d','M0 '+(H0*0.34).toFixed(1)+'H'+W);
+  if(g2)g2.setAttribute('d','M0 '+(H0*0.67).toFixed(1)+'H'+W);
+ }
+ if(!CH.pts.length)return;
+ drawLine('sd',now,W,H0,$('eg-ld'),$('eg-ad'));
+ drawLine('su',now,W,H0,$('eg-lu'),$('eg-au'));
+}
+
+function frame(now){
+ if(!isOpen){CH.raf=0;return;}
+ CH.raf=requestAnimationFrame(frame);
+ if(now-CH.last<50)return;                 /* ~20fps: 60fps 的滑动在手机上纯烧电 */
+ var dt=Math.min(200,now-CH.last),P=CH.pts,j,f,tg,mx=0,tgt;
+ CH.last=now;
+ if(!P.length){draw(now);return;}
+ f=1-Math.exp(-dt/400);
+ for(j=0;j<P.length;j++){
+  tg=(j>0&&j<P.length-1)?(P[j-1].d+2*P[j].d+P[j+1].d)/4:P[j].d;
+  P[j].sd+=(tg-P[j].sd)*f;
+  tg=(j>0&&j<P.length-1)?(P[j-1].u+2*P[j].u+P[j+1].u)/4:P[j].u;
+  P[j].su+=(tg-P[j].su)*f;
+  if(P[j].sd>mx)mx=P[j].sd;
+  if(P[j].su>mx)mx=P[j].su;
+ }
+ /* 下沿固定 8K/s: 空闲时线贴底而不是把 0.2K 的抖动放大成满屏波浪 */
+ tgt=Math.max(8192,mx*1.25);
+ if(!CH.init){CH.hi=tgt;CH.init=1;}
+ else CH.hi+=(tgt-CH.hi)*(1-Math.exp(-dt/700));
+ draw(now);
+}
+
+function sample(){
+ var d=window.MRT_R3D||{},now=Date.now(),rx=+d.wan_rx,txv=+d.wan_tx,dt,p,pk=0,j,a,b,rd,ru;
+ if(d.wan_rx==null||d.wan_tx==null||!isFinite(rx)||!isFinite(txv))return;
+ if(!CH.lastS){CH.lastS={rx:rx,tx:txv,at:now};return;}
+ /* router3d-data 约 1.8 秒才刷一次累计值; 没变化就等下一轮, 别把 0 采进曲线 */
+ if(rx===CH.lastS.rx&&txv===CH.lastS.tx&&now-CH.lastS.at<4000)return;
+ dt=(now-CH.lastS.at)/1000;
+ if(dt>0.3&&rx>=CH.lastS.rx&&txv>=CH.lastS.tx){
+  rd=(rx-CH.lastS.rx)/dt;ru=(txv-CH.lastS.tx)/dt;
+  p=performance.now();
+  CH.pts.push({t:p,d:rd,u:ru,sd:rd,su:ru});
+  while(CH.pts.length>2&&CH.pts[1].t<p-WIN-DLY)CH.pts.shift();
+  for(j=0;j<CH.pts.length;j++)if(CH.pts[j].d>pk)pk=CH.pts[j].d;
+  a=rate(rd);b=rate(ru);
+  tx($('eg-dn'),a[0]);tx($('eg-dnu'),a[1]);
+  tx($('eg-up'),b[0]);tx($('eg-upu'),b[1]);
+  var pa=rate(pk);
+  tx($('eg-pk'),'近 60 秒峰值 ↓ '+pa[0]+' '+pa[1]);
+ }else{
+  /* 计数器回退(接口重建 / 拨号重连)时不要算出负数, 直接把基准挪过去 */
+  if(rx<CH.lastS.rx||txv<CH.lastS.tx){CH.pts.length=0;CH.init=0;}
+ }
+ CH.lastS={rx:rx,tx:txv,at:now};
+}
+
+function chartStart(){
+ CH.pts=[];CH.init=0;CH.last=0;CH.w=0;CH.h=0;CH.lastS=null;
+ svgInit();
+ tx($('eg-dn'),'0');tx($('eg-dnu'),'B/s');tx($('eg-up'),'0');tx($('eg-upu'),'B/s');
+ tx($('eg-pk'),'近 60 秒');
+ sample();
+ /* 先同步画一帧: rAF 在后台标签页/部分旧 WebView 里可能被节流甚至不跑,
+    只靠 frame() 会出现"窗开了但图是空的"。这一帧保证底图、坐标线、空曲线立刻在位。 */
+ draw(performance.now());
+ if(CH.tm)clearInterval(CH.tm);
+ CH.tm=setInterval(sample,800);
+ if(!CH.raf){CH.last=performance.now();CH.raf=requestAnimationFrame(frame);}
+}
+function chartStop(){
+ if(CH.tm){clearInterval(CH.tm);CH.tm=0;}
+ if(CH.raf){cancelAnimationFrame(CH.raf);CH.raf=0;}
+ /* 只清基准值, 不清采样点: 切到别的标签页再回来时, 曲线应该接着走
+    (缺口由横轴的真实时间自然体现), 而不是从空白重来。 */
+ CH.lastS=null;
+}
+
+/* ---------- 开关 ---------- */
+function openWin(){
+ var m=$('egw');if(!m)return;
+ if(isOpen){return;}
+ /* 罩只盖右侧内容区, 和 wfmOpen / pcOpenBox 同一套量法; 窄屏 left=0 就是全屏居中 */
+ var host=document.querySelector('.main-right')||document.getElementById('maincontent'),left=0;
+ if(host){var r=host.getBoundingClientRect();if(r.width>0&&r.left>0)left=Math.round(r.left);}
+ m.style.setProperty('--wfm-l',left+'px');
+ try{if(window.MRT_OVBOX)window.MRT_OVBOX();}catch(e){}
+ m.classList.add('open');m.setAttribute('aria-hidden','false');
+ document.body.style.overflow='hidden';
+ isOpen=true;
+ hero();meta();
+ chartStart();
+ run(0);
+ var x=$('egw').querySelector('.wfm-x');if(x&&x.focus)try{x.focus();}catch(e){}
+}
+function closeWin(){
+ var m=$('egw');if(!m||!isOpen)return;
+ isOpen=false;
+ seq++;                    /* 让在途请求的回来时判定为过期, 连回调都不进 */
+ abort();
+ chartStop();
+ m.classList.remove('open');m.setAttribute('aria-hidden','true');
+ document.body.style.overflow='';
+}
+
+document.addEventListener('click',function(e){
+ var t=e.target&&e.target.closest?e.target.closest('#dv-ips .tl[data-act="egress"]'):null;
+ if(!t)return;
+ e.preventDefault();
+ openWin();
+},true);
+document.addEventListener('keydown',function(e){
+ if(e.key==='Escape'&&isOpen){e.stopPropagation();closeWin();return;}
+ if(e.key!=='Enter'&&e.key!==' ')return;
+ var t=e.target;
+ if(t&&t.matches&&t.matches('#dv-ips .tl[data-act="egress"]')){e.preventDefault();openWin();}
+},true);
+/* 切走标签页: 停采样与重绘; 回来时若窗口还开着就继续(曲线不重来, 只是断了一段) */
+document.addEventListener('visibilitychange',function(){
+ if(!isOpen)return;
+ if(document.hidden){chartStop();}
+ else if(!CH.raf){CH.last=performance.now();CH.raf=requestAnimationFrame(frame);
+  if(!CH.tm)CH.tm=setInterval(sample,800);}
+});
+
+window.egOpen=openWin;window.egClose=closeWin;window.egRun=run;
+/* 自检口: 控制台里 EG.state() 能看到窗口/请求/采样点, 不用加 console.log */
+window.EG={state:function(){return {open:isOpen,req:!!cur,pts:CH.pts.length,tm:!!CH.tm,raf:!!CH.raf,seq:seq,hi:Math.round(CH.hi)};}};
 })();

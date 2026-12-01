@@ -157,7 +157,7 @@ html .P{max-width:none !important;}
      .sw 先在服务端按 /proc/swaps 有没有挂 swap 打上, 第一帧就画对, 不等 dev() 回来;
      之后由 dev() 按 d["虚拟内存"] 维护(swap 中途被关掉也会撤掉)。 -->
 
-<div class="ga mg ga-dbl{{ _swon ? ' sw' : '' }}" id="ga-mem" data-pop="mem" ondblclick="memClean()"><span class="ga-tip" aria-hidden="true">双击清理</span><div class="ga-w" id="g-mem"><svg viewBox="0 0 100 100"><circle class="ga-bg" cx="50" cy="50" r="38"/><circle class="ga-fg" cx="50" cy="50" r="38" stroke-dasharray="238.8" stroke-dashoffset="238.8"/><circle class="ga-sbg" cx="50" cy="50" r="31"/><circle class="ga-sfg" cx="50" cy="50" r="31" stroke-dasharray="194.8" stroke-dashoffset="194.8"/></svg><div class="ga-c"><span class="ga-v" id="gv-mem">0%</span><span class="ga-s">剩余</span></div></div><span class="ga-n"><i class="fas fa-memory" aria-hidden="true"></i>内存</span></div>
+<div class="ga mg ga-dbl{{ _swon ? ' sw' : '' }}" id="ga-mem" data-pop="mem" ondblclick="memClean()"><span class="ga-tip" aria-hidden="true">双击清理</span><div class="ga-w" id="g-mem"><svg viewBox="0 0 100 100"><circle class="ga-bg" cx="50" cy="50" r="38"/><circle class="ga-fg" cx="50" cy="50" r="38" stroke-dasharray="238.8" stroke-dashoffset="238.8"/><circle class="ga-sbg" cx="50" cy="50" r="31"/><circle class="ga-sfg" cx="50" cy="50" r="31" stroke-dasharray="194.8" stroke-dashoffset="194.8"/></svg><div class="ga-c"><span class="ga-v" id="gv-mem">0%</span><span class="ga-s">占用</span></div></div><span class="ga-n"><i class="fas fa-memory" aria-hidden="true"></i>内存</span></div>
 <div class="ga mcy" id="ga-tmp" data-pop="tmp"><div class="ga-w" id="g-tmp"><svg viewBox="0 0 100 100"><circle class="ga-bg" cx="50" cy="50" r="38"/><circle class="ga-fg" cx="50" cy="50" r="38" stroke-dasharray="238.8" stroke-dashoffset="238.8"/></svg><div class="ga-c"><span class="ga-v" id="gv-tmp">0℃</span><span class="ga-s">温度</span></div></div><span class="ga-n"><i class="fas fa-thermometer-half" aria-hidden="true"></i>温度</span></div>
 </div>
 <div class="gx-mod gx-nomod" id="gx-mod">
@@ -397,6 +397,21 @@ html .P{max-width:none !important;}
 <div class="pc-rng" id="pcl-rng"></div>
 <div class="wfm-f"><label for="pcl-lease">租期</label><select id="pcl-lease"><option value="30m">30 分钟</option><option value="1h">1 小时</option><option value="2h">2 小时</option><option value="6h">6 小时</option><option value="12h">12 小时</option><option value="24h">24 小时</option><option value="3d">3 天</option><option value="7d">7 天</option></select></div>
 </div>
+<!-- s352: 静态地址分配（MAC → IP）。写的是 /etc/config/dhcp 的 host 段，和
+     「网络 → DHCP/DNS → 静态地址分配」同一份配置，不是另造一张表。
+     和上面的表单不同：这一块是即时生效的（保存按钮只管地址与地址池），
+     所以单独一个「添加」，不与 #pcl-ok 混在一起。 -->
+<div class="pc-hosts" id="pcl-hw">
+<div class="pc-hh"><span><i class="fas fa-tag" aria-hidden="true"></i>静态地址分配<small>让指定设备每次都拿到同一个 IP</small></span><button type="button" class="pc-hadd" id="pcl-hadd" onclick="pcHostForm(1)"><i class="fas fa-plus" aria-hidden="true"></i>添加</button></div>
+<div class="pc-hl" id="pcl-hosts"><div class="pc-he">读取中…</div></div>
+<div class="pc-hf" id="pcl-hform" hidden>
+<div class="wfm-f"><label for="pcl-h-name">名称（可留空）</label><input type="text" id="pcl-h-name" maxlength="32" autocomplete="off" spellcheck="false" placeholder="例如 my-pc"></div>
+<div class="wfm-f"><label for="pcl-h-mac">MAC 地址</label><input type="text" id="pcl-h-mac" maxlength="17" autocomplete="off" spellcheck="false" placeholder="aa:bb:cc:dd:ee:ff"></div>
+<div class="wfm-f"><label for="pcl-h-ip">分配 IP</label><input type="text" id="pcl-h-ip" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="由当前网段决定"></div>
+<div class="pc-ha"><button type="button" onclick="pcHostForm(0)">取消</button><button type="button" class="pri" id="pcl-h-ok" onclick="pcHostAdd()">添加绑定</button></div>
+<div class="pc-hm" id="pcl-h-msg" role="alert"></div>
+</div>
+</div>
 <div class="wfm-warn"><i class="fas fa-exclamation-triangle"></i><span id="pcl-warn-t">保存后局域网会重新加载，已连接的设备需要重新获取地址。</span></div>
 <div class="pc-err" id="pcl-err" role="alert"><i class="fas fa-exclamation-circle"></i><span id="pcl-err-t"></span></div>
 <div class="wfm-act"><button type="button" onclick="pcClose('l')">取消</button><button type="button" class="pri" id="pcl-ok" onclick="pcLanSave()" disabled><i class="fas fa-check"></i> 保存并应用</button></div>
@@ -413,6 +428,43 @@ html .P{max-width:none !important;}
 <button type="button" class="wfm-x" onclick="caClose()" title="关闭" aria-label="关闭"><i class="fas fa-times"></i></button>
 <div class="wfm-hd"><i class="fas fa-layer-group"></i><div><div class="wfm-t" id="caw-t">载波聚合 · CA</div><div class="wfm-s">各成分载波的频段 · 带宽 · 频点</div></div></div>
 <div class="caw-body" id="caw-body"><div class="caw-empty"><i class="fas fa-circle-notch fa-spin"></i><span>读取中…</span></div></div>
+</div>
+</div>
+
+<!-- s181: 出口信息浮窗。点右栏「出口IP」磁贴(或键盘 Enter/空格)打开。
+     内容 = 出口地址归属 + 六个站点连通性(阿里/百度/腾讯/YouTube/Google/Cloudflare) + 近 60 秒速率。
+     三个硬约束，都写在 mwrt-home.js 的 EG 模块里：
+       1) 探测只在窗口打开时发起，关闭立即 abort —— 关掉之后页面不再有任何后台请求；
+       2) 速率曲线取首页已有的 router3d-data 累计字节，不额外发请求；
+       3) 采样/重绘都由 window 可见性 + 窗口开关双闸门，切到别的标签页自动停。 -->
+<div class="wfm egw" id="egw" role="dialog" aria-modal="true" aria-labelledby="egw-t" aria-hidden="true" onclick="if(event.target===this)egClose()">
+<div class="wfm-win eg-win">
+<button type="button" class="wfm-x" onclick="egClose()" title="关闭" aria-label="关闭"><i class="fas fa-times"></i></button>
+<div class="eg-hero">
+<div class="eg-logo" id="eg-logo" aria-hidden="true"><i class="fas fa-globe"></i></div>
+<div class="eg-hid">
+<div class="eg-hl"><span class="eg-t" id="egw-t">出口信息</span><span class="eg-chip" id="eg-chip">检测中</span></div>
+<div class="eg-ip" id="eg-ip">--</div>
+<div class="eg-sub" id="eg-sub">正在读取出口地址…</div>
+</div>
+<button type="button" class="eg-rt" id="eg-rt" onclick="egRun(1)" title="重新检测六个站点"><i class="fas fa-sync-alt" aria-hidden="true"></i><span>重测</span></button>
+</div>
+<div class="eg-meta">
+<div><span>上网方式</span><b id="eg-kind">--</b></div>
+<div><span>出口网卡</span><b id="eg-dev">--</b></div>
+<div><span>网关 · 在线时长</span><b id="eg-gw">--</b></div>
+</div>
+<div class="eg-sec">
+<div class="eg-sh"><i class="fas fa-signal" aria-hidden="true"></i>连通性检测<span id="eg-sum">检测中…</span></div>
+<div class="eg-rows" id="eg-rows"></div>
+</div>
+<div class="eg-sec">
+<div class="eg-sh"><i class="fas fa-wave-square" aria-hidden="true"></i>实时速率<span id="eg-pk">近 60 秒</span></div>
+<div class="eg-chart">
+<svg id="eg-svg" aria-hidden="true"></svg>
+<div class="eg-legend"><span class="ed"><i></i>下行 <b id="eg-dn">0</b><small id="eg-dnu">B/s</small></span><span class="eu"><i></i>上行 <b id="eg-up">0</b><small id="eg-upu">B/s</small></span></div>
+</div>
+</div>
 </div>
 </div>
 
