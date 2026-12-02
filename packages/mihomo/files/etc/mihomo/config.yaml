@@ -9,6 +9,27 @@ secret: ''
 profile:
   store-selected: true
 
+# 透明代理：电脑/手机连上设备（br-usb 192.168.9.0/24）后不用设任何代理，
+# 由防火墙把 TCP 重定向到这里，mihomo 按规则分流（国内直连、国外走代理）。
+redir-port: 7892
+
+# REDIRECT 模式下来的是「目标 IP」，没有域名，规则只能按 IP 匹配 —— 国内站点
+# 会一起被 MATCH,PROXY 带走。sniffer 从 TLS ClientHello / HTTP Host 里把域名
+# 抠出来，规则就能按域名走 cn-domain 直连。
+# override-destination 必须开：DNS 被污染时（www.google.com 会解析到
+# 174.132.167.252）只有用嗅探出的域名重新拨号才能连上，否则代理会去连那个假 IP。
+sniffer:
+  enable: true
+  override-destination: true
+  parse-pure-ip: true
+  sniff:
+    TLS:
+      ports: [443, 8443]
+    HTTP:
+      ports: [80, 8080-8880]
+    QUIC:
+      ports: [443]
+
 dns:
   enable: true
   listen: 127.0.0.1:1053
