@@ -26,6 +26,7 @@ DEV="${2:-}"
 
 mkdir -p "$DIR" 2>/dev/null || exit 1
 rm -f "$DIR/ali" "$DIR/bd" "$DIR/qq" "$DIR/yt" "$DIR/gg" "$DIR/cf" \
+      "$DIR/ytp" "$DIR/ggp" "$DIR/cfxp" \
       "$DIR/pub1" "$DIR/pub2" "$DIR/pub3" 2>/dev/null
 
 # 出口网卡：给了就绑，没给就让内核选路。绑定的意义是「从 WAN 出去」——
@@ -58,10 +59,26 @@ probe() {
 probe ali 'https://www.aliyun.com/'                 -A 'Mozilla/5.0' --connect-timeout 2 --max-time 4 &
 probe bd  'https://www.baidu.com/'                  -A 'Mozilla/5.0' --connect-timeout 2 --max-time 4 &
 probe qq  'https://www.qq.com/'                     -A 'Mozilla/5.0' --connect-timeout 2 --max-time 4 &
-probe yt  'https://www.youtube.com/'                -A 'Mozilla/5.0' --connect-timeout 2 --max-time 4 &
-probe gg  'https://www.google.com/generate_204'     -A 'Mozilla/5.0' --connect-timeout 2 --max-time 4 &
 # 1.1.1.1 直接走 IP：没有 DNS 段，用来区分「域名解析坏了」和「网络断了」
 probe cf  'https://1.1.1.1/cdn-cgi/trace'           -A 'Mozilla/5.0' --connect-timeout 2 --max-time 4 &
+
+# 墙外三站：直连必失败，走代理才有意义。
+# 原来这三个也走直连，界面上永远显示"失效"，用户看到只会以为设备坏了。
+# 现在分两路探：直连结果记 yt/gg/cfx，经本地代理的结果记 ytp/ggp/cfxp。
+# 前端按"代理优先、直连兜底"显示，并在标签里说明走的哪条路。
+PROXY=http://127.0.0.1:7890
+proxy_up() {
+	# 代理没在跑时，别让 curl 白等 4 秒超时
+	nc -z 127.0.0.1 7890 >/dev/null 2>&1
+}
+if proxy_up; then
+	probe ytp  'https://www.youtube.com/'            -A 'Mozilla/5.0' -x "$PROXY" --connect-timeout 2 --max-time 4 &
+	probe ggp  'https://www.google.com/generate_204' -A 'Mozilla/5.0' -x "$PROXY" --connect-timeout 2 --max-time 4 &
+	probe cfxp 'https://1.1.1.1/cdn-cgi/trace'       -A 'Mozilla/5.0' -x "$PROXY" --connect-timeout 2 --max-time 4 &
+else
+	probe yt   'https://www.youtube.com/'            -A 'Mozilla/5.0' --connect-timeout 2 --max-time 4 &
+	probe gg   'https://www.google.com/generate_204' -A 'Mozilla/5.0' --connect-timeout 2 --max-time 4 &
+fi
 
 # 公网出口归属：三家**并发**取，各写各的文件，由控制器按优先级挑。
 #

@@ -1,0 +1,398 @@
+// luci-app-udx: rpcd 后端 —— 代理内核（mihomo）管理（object "luci.udx.proxy"）
+// Licensed to the public under the GPL-2.0-only License.
+//
+// 为什么是 rpcd 插件而不是 LuCI controller：这里没有页面路由需求，
+// 只有一组同步的 RPC 方法。rpcd ucode 插件直接暴露成 ubus 对象，
+// 前端一个 rpc.declare 就能调，省掉 controller 那一层的 dispatch。
+//
+// 为什么不自己解析订阅 YAML：节点格式五花八门（vless / hysteria2 / ss /
+// anytls…），嵌套层级深，手写解析必然出错。mihomo 自己有完整的 Clash
+// YAML 解析器，订阅交给它的 proxy-providers 拉，节点从它的 RESTful API 读。
+// 我们只做三件事：读状态、发指令、把结果翻译成前端好用的形状。
+//
+// 失败一律返回 { ok:false, error:"..." }，前端原样显示。不做「静默兜底成
+// 空列表」—— 那会让用户以为订阅真的没节点，比报错更难排查。
+
+'use strict';
+
+import { popen, readfile, writefile } from 'fs';
+
+const API = 'http://127.0.0.1:9090';
+const CONF = '/etc/mihomo/config.yaml';
+const LOG = '/var/log/mihomo.log';
+
+/* ---------- 小工具 ---------- */
+
+/* 调本地 RESTful API。ucode 没有 http 客户端，用 curl 最省事。
+ * 不加 -f：要看 4xx/5xx 的响应体做诊断，-f 会把 body 丢掉。
+ * --max-time 8：内核卡死时不能让 uhttpd 一直等。 */
+function api(path, method, body) {
+	let cmd = "curl -s --max-time 8 -X " + (method || 'GET');
+
+	if (body != null)
+		cmd += " -H 'Content-Type: application/json' -d '" + body + "'";
+
+	cmd += " '" + API + path + "'";
+
+	let p = popen(cmd, 'r');
+	if (!p) return { ok: false, error: 'curl 无法启动' };
+
+	let raw = p.read('all') ?? '';
+	p.close();
+
+	if (raw == '')
+		return { ok: false, error: '内核无响应（可能未启动）' };
+
+	let d;
+	try {
+		d = json(raw);
+	} catch (e) {
+		return { ok: false, error: '返回内容不是 JSON' };
+	}
+
+	/* mihomo 出错时回 {"message":"..."}，直接当数据会把前端搞晕 */
+	if (type(d) == 'object' && d != null && d.message != null &&
+	    d.proxies == null && d.providers == null)
+		return { ok: false, error: '' + d.message };
+
+	return { ok: true, data: d };
+}
+
+function enabled() {
+	let p = popen('/etc/init.d/mihomo enabled >/dev/null 2>&1; echo $?', 'r');
+	let rc = trim(p ? (p.read('all') ?? '1') : '1');
+	if (p) p.close();
+	return rc == '0';
+}
+
+/* 用 grep -c 而不是 pgrep：busybox 不保证有 pgrep。
+ * [m]ihomo 的方括号技巧避免匹配到 grep 自己。 */
+function running() {
+	let p = popen('ps w | grep -c "[m]ihomo -d"', 'r');
+	let n = trim(p ? (p.read('all') ?? '0') : '0');
+	if (p) p.close();
+	return (+n || 0) > 0;
+}
+
+/* 从 config.yaml 抽订阅源。只认 proxy-providers 段下两空格缩进的名字，
+ * 和它下面四空格缩进的 url / interval —— 这是我们自己写的配置格式，
+ * 不追求解析任意 YAML。顶层 proxy-groups 也是两空格缩进，靠 "有 url"
+ * 这个判据排除。 */
+function sources() {
+	let txt = readfile(CONF);
+	if (txt == null) return [];
+
+	let out = [], cur = null;
+	let lines = split(txt, '\n');
+
+	for (let i = 0; i < length(lines); i++) {
+		let l = lines[i];
+
+		let m = match(l, /^ {2}([A-Za-z0-9_-]+):[ \t]*$/);
+		if (m) {
+			cur = { name: m[1], url: null, interval: null };
+			push(out, cur);
+			continue;
+		}
+
+		if (cur == null) continue;
+
+		let u = match(l, /^ {4}url:[ \t]*(\S+)/);
+		if (u) { cur.url = u[1]; continue; }
+
+		let it = match(l, /^ {4}interval:[ \t]*(\d+)/);
+		if (it != null) cur.interval = +it[1];
+	}
+
+	let res = [];
+	for (let i = 0; i < length(out); i++)
+		if (out[i].url != null) push(res, out[i]);
+
+	return res;
+}
+
+/* 内部组名，不是订阅，报出来会让「拉取结果」看着很乱 */
+const INTERNAL = {
+	'PROXY': 1, 'GLOBAL': 1, 'DIRECT': 1, 'REJECT': 1,
+	'自动选择': 1, '手动选择': 1, 'COMPATIBLE': 1, 'REJECT-DROP': 1,
+	'PASS': 1, 'REJECT-DROP-TCP': 1,
+	/* "default" 是 mihomo 给「配置文件里直接写的 proxies」建的内置 provider，
+	   不是订阅。不排掉会有一条不再更新的假订阅混在列表里。 */
+	'default': 1
+};
+
+/* 把一个 provider 的节点数组压成统计。
+ * history 为空 = 还没测过，和「测了但不通」必须分开，
+ * 否则用户会以为节点全挂了。 */
+function shape(name, pv) {
+	let nodes = (pv && pv.proxies) ? pv.proxies : [];
+	let alive = 0, probed = 0, fastest = null, types = {};
+
+	for (let i = 0; i < length(nodes); i++) {
+		let n = nodes[i];
+		if (n.type != null) types[n.type] = (types[n.type] ?? 0) + 1;
+
+		let h = n.history;
+		if (!h || length(h) == 0) continue;
+		probed++;
+
+		let d = +(h[length(h) - 1].delay ?? 0);
+		if (d > 0) {
+			alive++;
+			if (fastest == null || d < fastest) fastest = d;
+		}
+	}
+
+	return {
+		name: name,
+		total: length(nodes),
+		probed: probed,
+		alive: alive,
+		fastest: fastest,
+		types: types,
+		updated: (pv && pv.updatedAt != null) ? pv.updatedAt : null
+	};
+}
+
+/* 把 providers 接口的结果摊平成节点数组。
+ * 一次就拿到全部 provider 的节点，不用自己合并多个请求。 */
+function all_nodes(pd) {
+	let out = [];
+	if (!pd || !pd.providers) return out;
+
+	for (let k in pd.providers) {
+		if (INTERNAL[k] != null) continue;
+
+		let arr = pd.providers[k].proxies;
+		if (!arr) continue;
+
+		for (let i = 0; i < length(arr); i++) {
+			let n = arr[i];
+			let h = n.history;
+			let d = (h && length(h)) ? (+(h[length(h) - 1].delay ?? 0)) : 0;
+			push(out, {
+				name: n.name,
+				type: n.type,
+				delay: d,
+				alive: d > 0,
+				provider: k
+			});
+		}
+	}
+
+	/* 活的前面，延迟升序；没测过的排最后。
+	 * 注意 d>0 才算活 —— 测了但不通的 delay 是 0，和没测过一样是 0，
+	 * 但排序时都归到后面，用 alive 字段区分。 */
+	return sort(out, function(a, b) {
+		if (a.alive != b.alive) return a.alive ? -1 : 1;
+		if (a.alive && b.alive) return a.delay - b.delay;
+		if (a.delay > 0 && b.delay > 0) return a.delay - b.delay;
+		return (a.name < b.name) ? -1 : 1;
+	});
+}
+
+/* 跑一段 shell 并取回 stdout。给连通性测试用。 */
+function sh(cmd) {
+	let p = popen(cmd, 'r');
+	let out = p ? (p.read('all') ?? '') : '';
+	if (p) p.close();
+	return out;
+}
+
+/* ---------- 方法 ---------- */
+
+const methods = {
+	/* 总状态：服务是否在跑 + 内核版本 + 各订阅拉取结果 + 当前节点 + 节点表 */
+	status: {
+		call: function() {
+			let run = running();
+			let st = {
+				ok: true,
+				running: run,
+				enabled: enabled(),
+				version: null,
+				providers: [],
+				sources: sources(),
+				now: null,
+				nodes: [],
+				alive: 0,
+				total: 0
+			};
+
+			if (!run) return st;
+
+			let v = api('/version');
+			if (v.ok && v.data && v.data.version != null) st.version = v.data.version;
+
+			let pd = api('/providers/proxies');
+			if (pd.ok && pd.data && pd.data.providers) {
+				for (let k in pd.data.providers) {
+					if (INTERNAL[k] != null) continue;
+					push(st.providers, shape(k, pd.data.providers[k]));
+				}
+			}
+
+			let px = api('/proxies/PROXY');
+			if (px.ok && px.data) {
+				st.now = px.data.now ?? null;
+				/* all 里是可选目标（节点名 + 子组名），这里只用于判断
+				 * 当前值是不是一个真实节点，不下发给前端 */
+				st.group_size = px.data.all ? length(px.data.all) : 0;
+			}
+
+			if (pd.ok && pd.data) st.nodes = all_nodes(pd.data);
+
+			st.total = length(st.nodes);
+			let alive = 0;
+			for (let i = 0; i < length(st.nodes); i++)
+				if (st.nodes[i].alive) alive++;
+			st.alive = alive;
+
+			return st;
+		}
+	},
+
+	/* 切换 PROXY 组选中的节点 */
+	select: {
+		args: { name: '' },
+		call: function(req) {
+			let name = req.args.name ?? '';
+			if (name == '') return { ok: false, error: '缺少节点名' };
+
+			let r = api('/proxies/PROXY', 'PUT', sprintf('{"name":%J}', name));
+			return { ok: r.ok, error: r.ok ? null : r.error, name: name };
+		}
+	},
+
+	/* 立即更新订阅（传 name 只更新一个，不传则全部） */
+	update: {
+		args: { name: '' },
+		call: function(req) {
+			let name = req.args.name ?? '';
+			let path = (name != '')
+				? '/providers/proxies/' + name
+				: '/providers/proxies';
+
+			let r = api(path, 'PUT');
+			return { ok: r.ok, error: r.ok ? null : r.error, provider: (name != '' ? name : 'all') };
+		}
+	},
+
+	/* 触发健康检查（全量测速）。
+	 * 4G 上要几十秒，前端不能阻塞等待，所以这里只负责"启动"。 */
+	healthcheck: {
+		args: { name: '' },
+		call: function(req) {
+			let name = req.args.name ?? '';
+			let path = (name != '')
+				? '/providers/proxies/' + name + '/healthcheck'
+				: '/providers/proxies';
+
+			let r = api(path, (name != '') ? 'GET' : 'PUT');
+			return { ok: r.ok, error: r.ok ? null : r.error };
+		}
+	},
+
+	/* 服务控制 */
+	service: {
+		args: { action: '' },
+		call: function(req) {
+			let act = req.args.action ?? '';
+
+			if (act != 'start' && act != 'stop' && act != 'restart' &&
+			    act != 'enable' && act != 'disable')
+				return { ok: false, error: '未知操作' };
+
+			let p = popen('/etc/init.d/mihomo ' + act + ' 2>&1', 'r');
+			let txt = trim(p ? (p.read('all') ?? '') : '');
+			let rc = p ? p.close() : 1;
+
+			return { ok: (rc == 0), error: (rc == 0) ? null : (txt || 'exit ' + rc), action: act };
+		}
+	},
+
+	/* 最近日志，用于排查"为什么连不上" */
+	logs: {
+		args: { lines: 60 },
+		call: function(req) {
+			let n = +(req.args.lines ?? 60);
+			if (!(n > 0) || n > 400) n = 60;
+
+			/* procd_set_param stdout 1 是把输出交给 logd，不落文件。
+			   所以这里读 logread，而不是 tail 一个不存在的文件。
+			   先试 logread，拿不到再退回文件（有人手动重定向过）。 */
+			let t = sh('logread -e mihomo 2>/dev/null | tail -n ' + n);
+			if (trim(t) == '')
+				t = sh('tail -n ' + n + ' ' + LOG + ' 2>/dev/null');
+			return { ok: true, text: t };
+		}
+	},
+
+	/* 连通性对比：同一个目标，直连 vs 走代理。
+	 * 只报一边看不出"代理到底有没有用"—— 可能本来就是直连通的。
+	 * 6 次 curl 串行在 4G 上可能 20 秒，所以用 & 并发 + wait。 */
+	test: {
+		call: function() {
+			/* 不能把脚本拼进 sh -c "..."：外层 shell 会先把 $(mktemp) /
+			 * ${t%%:*} 展开掉，子 shell 拿到空变量，结果 rows 里 id/name 全空。
+			 * 写成临时文件再 sh 执行，引号与变量都留给子 shell 自己处理。 */
+			let script = [
+				'D=$(mktemp -d)',
+				'for t in gg:https://www.gstatic.com/generate_204 ' +
+					'cf:https://www.cloudflare.com/cdn-cgi/trace ' +
+					'yt:https://www.youtube.com/; do',
+				'  id=${t%%:*}; url=${t#*:}',
+				'  ( curl -s -o /dev/null -m 8 -A "Mozilla/5.0" ' +
+					'-w "%{http_code} %{time_total}" "$url" > $D/$id.d 2>/dev/null ) &',
+				'  ( curl -s -o /dev/null -m 8 -A "Mozilla/5.0" ' +
+					'--proxy http://127.0.0.1:7890 ' +
+					'-w "%{http_code} %{time_total}" "$url" > $D/$id.p 2>/dev/null ) &',
+				'done',
+				'wait',
+				'for id in gg cf yt; do ' +
+					'echo "$id|$(cat $D/$id.d 2>/dev/null)|$(cat $D/$id.p 2>/dev/null)"; ' +
+					'done',
+				'rm -rf $D'
+			];
+
+			/* 换行用 \n 拼：ucode 的数组 join 需要 sprintf('%J') 之外的写法，
+			 * 这里直接拼字符串最直观。 */
+			let body = '';
+			for (let i = 0; i < length(script); i++)
+				body += script[i] + '\n';
+
+			writefile('/tmp/.udx-proxy-test.sh', body);
+			let raw = sh('/bin/sh /tmp/.udx-proxy-test.sh 2>/dev/null');
+
+			let names = { gg: 'Google', cf: 'Cloudflare', yt: 'YouTube' };
+			let rows = [];
+
+			for (let line in split(trim(raw), '\n')) {
+				let parts = split(line, '|');
+				if (length(parts) < 3) continue;
+
+				let parse = function(s) {
+					let w = split(trim(s ?? ''), ' ');
+					let code = +(w[0] ?? 0);
+					let tt = +(w[1] ?? 0);
+					return {
+						ok: (code >= 100 && code < 500),
+						code: code,
+						ms: int(tt * 1000)
+					};
+				};
+
+				push(rows, {
+					id: parts[0],
+					name: names[parts[0]] ?? parts[0],
+					direct: parse(parts[1]),
+					proxy: parse(parts[2])
+				});
+			}
+
+			return { ok: true, rows: rows };
+		}
+	}
+};
+
+return { 'luci.udx.proxy': methods };

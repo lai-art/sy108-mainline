@@ -1,0 +1,67 @@
+#!/bin/sh
+# mihomo-fetch —— 下载并安装 mihomo 静态二进制
+#
+# 为什么不打包进固件：镜像 squashfs 只有 14MB，而 mihomo 静态二进制
+# 55MB（解压后）。塞不进去，也不该塞 —— 不是所有用户都要代理。
+#
+# 下载策略（按顺序尝试，第一个成功就停）：
+#   1. 直连 github.com        —— 部分网络环境可达
+#   2. gh-proxy 类加速        —— 大陆环境通常需要
+# 每个源都用 curl -C - 续传，弱网下一次没下完可以接着来。
+#
+# 校验：比对 gzip 完整性（gzip -t）。不做 sha256 —— 官方不提供稳定
+# 的 sha 文件，而 gzip 校验已经能挡住截断/损坏的包。
+
+set -e
+
+VERSION="${MIHOMO_VERSION:-v1.19.34}"
+ARCH=aarch64
+FILE="mihomo-linux-arm64-${VERSION}.gz"
+TMP=/tmp/mihomo-dl
+BIN=/usr/bin/mihomo
+
+URLS="
+https://github.com/MetaCubeX/mihomo/releases/download/${VERSION}/${FILE}
+https://gh-proxy.com/https://github.com/MetaCubeX/mihomo/releases/download/${VERSION}/${FILE}
+https://gh-proxy.org/https://github.com/MetaCubeX/mihomo/releases/download/${VERSION}/${FILE}
+https://ghfast.top/https://github.com/MetaCubeX/mihomo/releases/download/${VERSION}/${FILE}
+"
+
+# 已经在跑就不重复下载（升级时手动删掉 /usr/bin/mihomo）
+if [ -x "$BIN" ] && [ "${1:-}" != "--force" ]; then
+	echo "mihomo 已存在：$($BIN -v 2>/dev/null | head -1)"
+	echo "需要重装请加 --force"
+	exit 0
+fi
+
+echo "目标：$FILE"
+
+ok=0
+for u in $URLS; do
+	echo "尝试 $u"
+	# -C - 断点续传；只有真的拿到完整文件才认为成功
+	if curl -sSL -m 600 -C - -o "$TMP.gz" "$u" 2>/dev/null && [ -s "$TMP.gz" ]; then
+		if gzip -t "$TMP.gz" 2>/dev/null; then
+			ok=1
+			break
+		fi
+		echo "  包不完整，换下一个源"
+		rm -f "$TMP.gz"
+	else
+		rm -f "$TMP.gz"
+	fi
+done
+
+[ "$ok" = "1" ] || {
+	echo "下载失败：所有源都不可用。"
+	echo "可以手动下载后放到 /tmp/mihomo-dl.gz 再执行本脚本一次。"
+	exit 1
+}
+
+echo "解压到 $BIN ..."
+gunzip -c "$TMP.gz" > "$BIN.new"
+chmod 755 "$BIN.new"
+mv "$BIN.new" "$BIN"
+rm -f "$TMP.gz"
+
+echo "完成：$($BIN -v 2>/dev/null | head -1)"

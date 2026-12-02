@@ -4101,3 +4101,234 @@ html[data-darkmode="true"] .bn-range::-webkit-slider-thumb{background:#0a0a0a;bo
 :root:not(#mwrt-nope) .udx-hub-strip-2 .udx-kv-link:hover .udx-kv-v {
   text-decoration: underline;
 }
+
+/* ===================================================================
+ * 代理页（view/udx/proxy.js）
+ *
+ * 为什么放主题 CSS 而不是 udx.js 的 CSS 数组：udx.js 靠 require 加载，
+ * 缓存键是 luci-base 的版本号，bump 固件 build stamp 管不到它 ——
+ * 改了样式用户看不到（s136 那次踩过）。主题 CSS 由 header.ut 以
+ * ?v=<asset_version> 引用，跟着固件版本走，改了就生效。
+ * =================================================================== */
+
+:root:not(#mwrt-nope) .udx-proxy-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 820px) {
+  :root:not(#mwrt-nope) .udx-proxy-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+:root:not(#mwrt-nope) .udx-proxy-page .udx-card {
+  margin-bottom: 14px;
+}
+
+:root:not(#mwrt-nope) .udx-proxy-page .udx-card-h {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* 左栏三行键值：固定标签宽，数值左对齐，避免每行起点跳动 */
+:root:not(#mwrt-nope) .udx-proxy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  border-bottom: 1px solid var(--hairline);
+}
+:root:not(#mwrt-nope) .udx-proxy-row:last-child {
+  border-bottom: 0;
+}
+:root:not(#mwrt-nope) .udx-proxy-k {
+  flex: 0 0 84px;
+  color: var(--muted-foreground, #5b6472);
+  font-size: 12px;
+}
+:root:not(#mwrt-nope) .udx-proxy-now {
+  font-weight: 600;
+  word-break: break-all;
+}
+:root:not(#mwrt-nope) .udx-proxy-dim {
+  color: var(--muted-foreground, #5b6472);
+  font-size: 12px;
+}
+:root:not(#mwrt-nope) .udx-proxy-actions {
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* 运行状态点 */
+:root:not(#mwrt-nope) .udx-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+:root:not(#mwrt-nope) .udx-dot-on {
+  background: #16a34a;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, .15);
+}
+:root:not(#mwrt-nope) .udx-dot-off {
+  background: #9aa4b2;
+  box-shadow: 0 0 0 3px rgba(154, 164, 178, .15);
+}
+
+/* 订阅行：名字 / 统计 / 按钮三段，统计项之间留白靠 gap */
+:root:not(#mwrt-nope) .udx-proxy-prov {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+:root:not(#mwrt-nope) .udx-proxy-prov:last-child {
+  border-bottom: 0;
+}
+:root:not(#mwrt-nope) .udx-proxy-prov-name {
+  flex: 0 0 76px;
+  font-weight: 600;
+}
+:root:not(#mwrt-nope) .udx-proxy-prov-stats {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+:root:not(#mwrt-nope) .udx-proxy-mini {
+  flex: 0 0 auto;
+  padding: 2px 10px !important;
+  min-height: 26px !important;
+  line-height: 1.4 !important;
+  font-size: 12px !important;
+}
+
+:root:not(#mwrt-nope) .udx-proxy-actions-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* 节点列表：限高滚动，否则几百条会把页面撑到几屏 */
+:root:not(#mwrt-nope) .udx-proxy-search {
+  width: 100%;
+  margin-bottom: 8px;
+}
+:root:not(#mwrt-nope) .udx-proxy-nodes {
+  max-height: 340px;
+  overflow-y: auto;
+  border: 1px solid var(--hairline);
+  border-radius: calc(var(--radius-base) * 1.5);
+}
+:root:not(#mwrt-nope) .udx-proxy-node {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--hairline);
+  cursor: pointer;
+  transition: background .12s ease;
+}
+:root:not(#mwrt-nope) .udx-proxy-node:last-child {
+  border-bottom: 0;
+}
+:root:not(#mwrt-nope) .udx-proxy-node:hover {
+  background: var(--udx-line, #eceef1);
+}
+/* 当前节点：左侧色条 + 底色，比只加粗更容易扫到 */
+:root:not(#mwrt-nope) .udx-proxy-node-active {
+  background: rgba(22, 163, 74, .07);
+  cursor: default;
+}
+:root:not(#mwrt-nope) .udx-proxy-node-mark {
+  flex: 0 0 10px;
+  color: #16a34a;
+  font-size: 10px;
+}
+:root:not(#mwrt-nope) .udx-proxy-node-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root:not(#mwrt-nope) .udx-proxy-node-type {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--muted-foreground, #5b6472);
+}
+:root:not(#mwrt-nope) .udx-proxy-node-lat {
+  flex: 0 0 58px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 延迟分档：只给数字上色，不给整行上色 —— 整行上色在高密度列表里很吵 */
+:root:not(#mwrt-nope) .udx-lat-good {
+  color: #16a34a;
+  font-weight: 600;
+}
+:root:not(#mwrt-nope) .udx-lat-mid {
+  color: #d97706;
+}
+:root:not(#mwrt-nope) .udx-lat-bad {
+  color: #dc2626;
+}
+:root:not(#mwrt-nope) .udx-lat-none {
+  color: var(--muted-foreground, #9aa4b2);
+}
+
+:root:not(#mwrt-nope) .udx-proxy-more {
+  padding: 8px 10px;
+}
+
+/* 连通性对比表：三列等高，数字右对齐方便竖向比较 */
+:root:not(#mwrt-nope) .udx-proxy-test-row {
+  display: grid;
+  grid-template-columns: 1fr 110px 110px;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+:root:not(#mwrt-nope) .udx-proxy-test-row:last-child {
+  border-bottom: 0;
+}
+:root:not(#mwrt-nope) .udx-proxy-test-head {
+  color: var(--muted-foreground, #5b6472);
+  font-weight: 600;
+  border-bottom-color: var(--border-color-medium, #ccd2d9);
+}
+:root:not(#mwrt-nope) .udx-proxy-test-name {
+  font-weight: 600;
+}
+
+/* 日志：等宽 + 限高，长行自动折行（NAND 设备日志常带长 URL） */
+:root:not(#mwrt-nope) .udx-proxy-logs {
+  max-height: 220px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px;
+  background: var(--udx-surface2, #f7f8fa);
+  border-radius: calc(var(--radius-base) * 1.5);
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+}

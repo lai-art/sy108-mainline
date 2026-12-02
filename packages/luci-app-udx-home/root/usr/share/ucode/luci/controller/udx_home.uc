@@ -1604,10 +1604,26 @@ function egress_probe() {
 	                     EG_DIR, (dev != null) ? dev : '')); }
 	catch (e) { }
 
-	let out = { ok: true, t: now, dev: dev, cached: false, targets: {}, pub: null };
+	let out = { ok: true, t: now, dev: dev, cached: false, targets: {}, pub: null, proxy: false };
 	for (let id in EG_TARGETS) {
 		let r = _probe_one(EG_DIR, id);
 		if (r != null) out.targets[id] = r;
+	}
+
+	/* 墙外三站：探测脚本在代理可用时会额外写 ytp/ggp/cfxp（经本地 7890 的结果）。
+	 * 代理直通才代表"能不能上外网"，直连那一路在 GFW 下必然失败，
+	 * 拿它当结论会让整窗显示三个红叉 —— 那是设备没问题的错觉。
+	 * 所以这里用代理结果覆盖直连结果，并用 via 标记走的哪条路，前端可据此说明。 */
+	let proxied = { yt: 'ytp', gg: 'ggp', cf: 'cfxp' };
+	for (let id in proxied) {
+		let p = _probe_one(EG_DIR, proxied[id]);
+		if (p != null) {
+			p.via = 'proxy';
+			out.targets[id] = p;
+			out.proxy = true;
+		} else if (out.targets[id] != null) {
+			out.targets[id].via = 'direct';
+		}
 	}
 	out.pub = _probe_pub(EG_DIR);
 

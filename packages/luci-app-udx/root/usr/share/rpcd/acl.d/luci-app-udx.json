@@ -28,6 +28,11 @@
     "udx.speedtest": [
      "status",
      "nodes"
+    ],
+    "luci.udx.proxy": [
+     "status",
+     "logs",
+     "test"
     ]
    },
    "uci": [
@@ -35,6 +40,12 @@
    ],
    "file": {
     "/tmp/udx-sim-events.log": [
+     "read"
+    ],
+    "/var/log/mihomo.log": [
+     "read"
+    ],
+    "/etc/mihomo/config.yaml": [
      "read"
     ]
    }
@@ -106,6 +117,12 @@
     "udx.speedtest": [
      "start",
      "stop"
+    ],
+    "luci.udx.proxy": [
+     "select",
+     "update",
+     "healthcheck",
+     "service"
     ]
    },
    "uci": [
