@@ -35,8 +35,8 @@ cat > "$TMP" <<'HEAD'
 # 本文件由 /usr/libexec/mihomo-gen 自动生成，请勿手工编辑。
 # 要加订阅请改 /etc/config/mihomo（或走界面「代理 → 添加订阅源」）。
 mixed-port: 7890
-allow-lan: false
-bind-address: 127.0.0.1
+allow-lan: true
+bind-address: 0.0.0.0
 mode: rule
 log-level: warning
 ipv6: true
