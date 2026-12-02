@@ -11,6 +11,18 @@ include $(INCLUDE_DIR)/package.mk
 
 Build/Prepare = $(call SY108/Prepare,$(PKG_BUILD_DIR))
 
+# Empty on purpose — do NOT delete this block.
+#
+# 这是个"纯资源"包：只有 init 脚本 + config + 一个安装后才去下载二进制的 fetch 脚本，
+# 没有要编译的源码。include/package.mk 默认带一个 Build/Compile 会跑
+#   $(MAKE) -C $(PKG_BUILD_DIR)/
+# 而 PKG_BUILD_DIR 里根本没有 Makefile，于是
+#   make[4]: *** No targets specified and no makefile found.  Stop.
+# 2026-12-02 的三次构建失败（3c3236a / 2609341 / f73edcd）全是这一条。
+# 仓库里另外 12 个纯资源包（luci-theme-* / udx-runtime / udx-speedtest …）都写了同样的空覆盖。
+define Build/Compile
+endef
+
 define Package/mihomo
   SECTION:=net
   CATEGORY:=Network
