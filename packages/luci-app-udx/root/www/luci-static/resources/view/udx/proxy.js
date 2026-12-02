@@ -170,10 +170,25 @@ return view.extend({
 
 		this.nodeCount = E('span', { 'class': 'udx-proxy-dim' }, '');
 
+		/* 自动 / 手动 模式切换：
+		 * 自动 = 自动选择组（url-test 自动挑延迟最低节点）
+		 * 手动 = 手动选择组（用户自己点节点，不自动切换）
+		 * 两者都是 PROXY 组的子组，切换就是改 PROXY 当前选中的目标。 */
+		this.nodeModeAuto = E('button', {
+			'class': 'btn cbi-button udx-proxy-mode',
+			'click': function () { self.doSelect('自动选择'); }
+		}, '自动');
+		this.nodeModeManual = E('button', {
+			'class': 'btn cbi-button udx-proxy-mode',
+			'click': function () { self.doSelect('手动选择'); }
+		}, '手动');
+
 		var nodeCard = E('div', { 'class': 'udx-card' }, [
 			E('div', { 'class': 'udx-card-h' }, [
 				E('span', {}, '节点选择'),
-				this.nodeCount
+				E('div', { 'class': 'udx-proxy-mode-row' }, [
+					this.nodeModeAuto, this.nodeModeManual, this.nodeCount
+				])
 			]),
 			E('div', { 'class': 'udx-frame udx-proxy-node-wrap' }, [
 				this.inputSearch,
@@ -249,6 +264,13 @@ return view.extend({
 
 		this.nodeNow.textContent = this.st.now || '—';
 		this.nodeVer.textContent = this.st.version || '—';
+
+		/* 自动/手动高亮：当前选中的是「自动选择」还是「手动选择」子组 */
+		var now = this.st.now || '';
+		this.nodeModeAuto.className = 'btn cbi-button udx-proxy-mode' +
+			(now == '自动选择' ? ' cbi-button-action udx-proxy-mode-on' : '');
+		this.nodeModeManual.className = 'btn cbi-button udx-proxy-mode' +
+			(now == '手动选择' ? ' cbi-button-action udx-proxy-mode-on' : '');
 
 		/* 订阅卡片：上方是 uci 里的源列表（可增删启停），
 		 * 下方是内核实际拉取到的统计。两层分开，禁用的源在内核里
