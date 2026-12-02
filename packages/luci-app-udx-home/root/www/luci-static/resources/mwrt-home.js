@@ -3740,11 +3740,12 @@ function otaOpen(){
 		'<div class="mxf-top"><span>本地</span><b>'+MXF.esc(r.local||'--')+'</b><i>线上 '+MXF.esc(r.version||'--')+'</i></div>'
 		+'<div class="mxf-sec"><div class="mxf-h">下载加速<i>访问不了 github.com 时打开</i></div>'
 		+'<div class="mxf-acc">'
-		+'<label class="mxf-c ota-sw"><input type="checkbox" id="ota-acc-on"><span>启用 GitHub 下载加速</span></label>'
+		/* 默认勾选：直连的延迟低，但下几十 MB 的固件容易被中断/限速。
+		   首次打开就走加速，用户仍可在「下载加速」里取消（localStorage 会记住）。 */
+		+'<label class="mxf-c ota-sw"><input type="checkbox" id="ota-acc-on" checked><span>启用 GitHub 下载加速</span></label>'
 		+'<select id="ota-acc-sel" class="mxf-sel">'
 		+'<option value="gh-proxy.com" data-probe="gh-proxy.com">gh-proxy.com（默认）</option>'
-		+'<option value="ghproxy.net" data-probe="ghproxy.net">ghproxy.net</option>'
-		+'<option value="githubproxy.cc" data-probe="githubproxy.cc">githubproxy.cc</option>'
+		+'<option value="gh-proxy.org" data-probe="gh-proxy.org">gh-proxy.org</option>'
 		+'<option value="__custom">自定义</option>'
 		+'</select>'
 		+'<div class="ota-probe-tip" id="ota-probe-tip" style="margin-top:6px;font-size:12px;line-height:1.5;color:var(--t2)">正在测速各线路…</div>'

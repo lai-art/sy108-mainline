@@ -14,21 +14,36 @@ import { readfile, writefile } from 'fs';
 
 const API = 'https://api.github.com/repos/lai-art/sy108-mainline/releases/latest';
 
+/* 2026-12-02 从设备实测（下载方是设备，所以必须在设备上测），每站跑 3 次：
+ *   直连            200  0.38 / 0.47 / 0.71s  ← 目前最快
+ *   gh-proxy.com    200  0.77 / 0.78 / 1.02s
+ *   gh-proxy.org    200  0.85 / 0.88 / 1.12s
+ * 加速站比直连多一跳，所以正常情况下直连最快；它们的价值在于
+ * 访问不了 github.com 时兜底（这正是这个下拉框存在的理由）。
+ *
+ * 已剔除（都实测过，不要再加回来）：
+ *   ghproxy.net     连接超时 8s
+ *   githubproxy.cc  返回自己首页 HTML，46KB 无 tag_name
+ *   ghfast.top      api.github.com 403；换成 releases/latest 有时能拿 302，
+ *                   但时通时不通，不可靠
+ *   另外试过 gh.llkk.cc / hub.gitmirror.com / ghproxy.cfd / github.moeyy.xyz /
+ *   ghproxy.link / gh.monlor.com / ghproxy.imciel.com / gh.zzs6.net /
+ *   ghapi.hesy.cc / gh.7v1.cn / ghproxy.1314.codes / gh.mrrui.com /
+ *   gh-proxy.muyuzh.top 等，均连接失败或返回非 JSON。
+ */
 const NODES = [
-	{ key: 'direct',         url: '' },
-	{ key: 'gh-proxy.com',   url: 'https://gh-proxy.com/' },
-	{ key: 'ghproxy.net',    url: 'https://ghproxy.net/' },
-	{ key: 'githubproxy.cc', url: 'https://githubproxy.cc/' }
+	{ key: 'direct',       url: '' },
+	{ key: 'gh-proxy.com', url: 'https://gh-proxy.com/' },
+	{ key: 'gh-proxy.org', url: 'https://gh-proxy.org/' }
 ];
 
+const PROBE_OUT = '/tmp/.udx-ota-probe.out';
+const PROBE_META = '/tmp/.udx-ota-probe.meta';
+
+/* 读文件；ucode 的 readfile() 失败返回 null，统一成空串 */
 function _rd(path) {
 	return readfile(path) ?? '';
 }
-
-/* 正文落 .out，-w 的元数据重定向到 .meta。之前把 -o 和 -w 写进同一个
- * 文件，-o 只装正文，%{http_code} 进了 stdout 又被丢弃，读到的是空串 → int()=NaN。 */
-const PROBE_OUT = '/tmp/.udx-ota-probe.out';
-const PROBE_META = '/tmp/.udx-ota-probe.meta';
 
 function probe_one(node) {
 	let target = node.url + API;

@@ -1647,8 +1647,10 @@ function ota_check() {
 	/* 不能调 _ota_accel()：它在文件后面定义，ucode 不提升函数声明，
 	 * 在这里调用会 Reference error 500。直接读同样的参数并做同样的校验。 */
 	let acc = trim(http.formvalue('accel') ?? '');
-	if (acc != '' && acc != 'https://gh-proxy.com/' && acc != 'https://ghproxy.net/' &&
-	    acc != 'https://githubproxy.cc/' &&
+	/* 内置节点白名单。2026-12-02 设备实测后换成两个稳定站：
+	 * ghproxy.net 连接超时、githubproxy.cc 回自己首页，都已剔除；
+	 * 现为 gh-proxy.com 与 gh-proxy.org（各测 3 次均 200 且有 tag_name）。 */
+	if (acc != '' && acc != 'https://gh-proxy.com/' && acc != 'https://gh-proxy.org/' &&
 	    (length(acc) > 200 || match(acc, /^https?:\/\/[A-Za-z0-9._~:\/\[\]-]+$/) == null))
 		acc = '';
 	let api = 'https://api.github.com/repos/lai-art/sy108-mainline/releases/latest';
@@ -1786,7 +1788,7 @@ function _ota_cached() {
 function _ota_accel() {
 	let a = trim(http.formvalue('accel') ?? '');
 	if (a == '') return '';
-	if (a == 'https://gh-proxy.com/' || a == 'https://ghproxy.net/' || a == 'https://githubproxy.cc/')
+	if (a == 'https://gh-proxy.com/' || a == 'https://gh-proxy.org/')
 		return a;
 	if (length(a) > 200) return '';
 	if (!match(a, /^https?:\/\/[A-Za-z0-9._~:\/\[\]-]+$/)) return '';
