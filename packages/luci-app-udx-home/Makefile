@@ -38,6 +38,8 @@ endef
 define Package/luci-app-udx-home/install
 	$(CP) $(PKG_BUILD_DIR)/packages/luci-app-udx-home/root/. $(1)/
 	chmod 0755 $(1)/usr/libexec/udx-egress-probe
+	chmod 0755 $(1)/usr/libexec/udx-netusage
+	chmod 0755 $(1)/etc/init.d/udx-netusage
 endef
 
 $(eval $(call BuildPackage,luci-app-udx-home))
