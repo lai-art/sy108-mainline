@@ -3,11 +3,11 @@
 # crontab 每分钟调用一次：页面没打开时也在记录。
 # 日志格式（每行一条）：epoch|key|文本
 # key: sim / slot / operator / error（真实变化）| beat（每分钟心跳）
-# 上限 60 条：心跳每分钟一条，正好保留最近一小时。
+# 上限 40 条：只在发生变化时写入，稳定时列表不会增长。
 
 LOG=/tmp/udx-sim-events.log
 STATE=/tmp/udx-sim-events.state
-MAX=60
+MAX=40
 
 [ -x /bin/ubus ] || exit 0
 raw=$(ubus call udx.cellular status 2>/dev/null) || exit 0
@@ -42,25 +42,11 @@ append() {
 	trim_log
 }
 
-# 心跳：强制每分钟写一条，用于确认后台采样在跑
-append_beat() {
-	echo "$now|beat|$1" >> "$LOG"
-	trim_log
-}
-
 [ -n "$sim" ] && [ "$sim" != "$prev_sim" ] && append sim "卡状态: ${prev_sim:-—} → $sim"
 [ -n "$slot" ] && [ "$slot" != "$prev_slot" ] && append slot "切换到卡槽 $((slot + 1))"
 [ -n "$op" ] && [ "$op" != "$prev_op" ] && append operator "运营商变化: ${prev_op:-—} → $op"
 [ -n "$ip4" ] && [ "$ip4" != "$prev_ip" ] && append ipv4 "IPv4 变化: $ip4"
 [ -n "$err" ] && [ "$err" != "$prev_err" ] && append error "错误: $err"
-
-# 心跳内容：卡状态 + 运营商 + 是否注册，一行说清当前是否正常
-beat_sim="无卡"
-[ "$sim" = "READY" ] && beat_sim="卡就绪"
-[ -n "$sim" ] && [ "$sim" != "READY" ] && beat_sim="卡$sim"
-beat_op="${op:-未注册网络}"
-[ "$reg" = "true" ] && beat_reg="已注册" || beat_reg="未注册"
-append_beat "$beat_sim · $beat_op · $beat_reg"
 
 printf '%s\n%s\n%s\n%s\n%s\n' "$sim" "$slot" "$op" "$ip4" "$err" > "$STATE"
 exit 0
