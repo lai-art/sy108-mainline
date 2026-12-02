@@ -77,10 +77,23 @@ proxy-groups:
   - ermao
   - free18
 
+# 分流表：国内站点直连，其余（Google/GitHub/YouTube…）走代理。
+# 用本地 file provider 而不是 GEOSITE/GEOIP：
+#   设备上 /root/.config/mihomo/geoip.metadb 只有 31KB（是下载失败的占位文件），
+#   真正能用的 metadb 要 6~8MB，overlay 只剩 22MB，且 mihomo 每次启动都要校验。
+#   国内域名文本表只要 96KB，启动即读，不吃额外空间。
+rule-providers:
+  cn-domain:
+    type: file
+    behavior: classical
+    path: ./rules/cn-domain.txt
+
 rules:
 - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
 - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
 - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
 - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+# 3328 条国内域名（.cn 全量 + 主流站点），命中即直连，不耗代理流量
+- RULE-SET,cn-domain,DIRECT
 - DOMAIN-SUFFIX,cn,DIRECT
 - MATCH,PROXY

@@ -3738,7 +3738,14 @@ function otaOpen(){
 	if(!b)return;
 	b.innerHTML=
 		'<div class="mxf-top"><span>本地</span><b>'+MXF.esc(r.local||'--')+'</b><i>线上 '+MXF.esc(r.version||'--')+'</i></div>'
-		+'<div class="mxf-sec"><div class="mxf-h">下载加速<i>访问不了 github.com 时打开</i></div>'
+		+'<div class="mxf-sec"><div class="mxf-h">下载线路<i>优先用设备代理，其次加速站</i></div>'
+		/* 设备侧分流状态：mihomo 在跑就直接借它的 7890 —— 国外走代理、国内直连，
+		   用户不用在电脑上填代理地址。没跑才提示去开。 */
+		+'<div class="ota-devpx" id="ota-devpx" style="font-size:12px;line-height:1.5;margin:2px 0 8px;color:var(--t2)">'
+		+(r.devproxy
+			? '设备代理：<b style="color:#16a34a">已运行</b> · GitHub / Google 等国外地址走代理，国内地址直连'
+			: '设备代理：<b>未运行</b> · 到「网络 → 代理」启动 mihomo 后，检查更新和下载会自动分流')
+		+'</div>'
 		+'<div class="mxf-acc">'
 		/* 默认勾选：直连的延迟低，但下几十 MB 的固件容易被中断/限速。
 		   首次打开就走加速，用户仍可在「下载加速」里取消（localStorage 会记住）。 */
@@ -3772,6 +3779,10 @@ function otaOpen(){
 			accOn.checked=!!s.on;
 			if(s.node)accSel.value=s.node;
 			if(s.url)accUrl.value=s.url;
+		}else{
+			/* 没有历史选择时按设备代理决定：mihomo 在跑就不叠加速站
+			   （否则等于"代理套中转"，多一跳还多一个失败点）。 */
+			accOn.checked=!r.devproxy;
 		}
 		accSync();
 	}
@@ -3857,9 +3868,9 @@ function otaOpen(){
 				   直连 github.com 是不通的（api.github.com 却通），所以要明说。 */
 				var rc=String(d.rc||'');
 				var why=(rc==='6'||rc==='7'||rc==='28')
-					? '连不上下载服务器（直连 github.com 被网络阻断）'
+					? '连不上下载服务器（国外线路不通）'
 					: ('下载失败（curl '+rc+'）');
-				setNote(why+'。打开上面的「下载加速」再试，或改用电脑下载后手动上传','bad');
+				setNote(why+'。到「网络 → 代理」启动 mihomo 后会自动走代理重试，也可打开下面的「下载加速」','bad');
 				dlBtn.disabled=false;dlBtn.textContent='重新下载';
 				return;
 			}

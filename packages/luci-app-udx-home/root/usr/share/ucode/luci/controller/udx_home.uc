@@ -1635,6 +1635,42 @@ function egress_probe() {
 	http.write_json(out);
 }
 
+/* ---------- 设备侧代理（分流） ----------
+ * 用户 2026-12-02：「谷歌那些国外网址都走代理，国内网址走直连」「没有找到设置
+ * 代理的地方，不能在设备侧检查吗」。答案是不用在 PC 上设代理，设备自己能分流：
+ *
+ *   mihomo 的 mixed-port 7890 跑的是 rule 模式，规则里 RULE-SET,cn-domain,DIRECT
+ *   命中 3328 条国内域名 → 直连；其余 MATCH,PROXY → 走代理。所以设备上任何 curl
+ *   只要挂 `--proxy http://127.0.0.1:7890`，就自动变成「国外走代理、国内直连」，
+ *   不需要逐个 URL 判断，也不需要用户在 PC 端填代理地址。
+ *
+ * 探测只看 7890 是否在监听：内核没起来端口就不在，不会误判成"能代理"。
+ * 所有调用点都保留直连兜底 —— 代理半死不活时宁可慢一点，也不能让检查更新失败。 */
+function _dev_proxy_arg() {
+	let on = 0;
+	try { on = (system("netstat -lnt 2>/dev/null | grep -q ':7890'") == 0); } catch (e) { on = 0; }
+	return on ? '--proxy http://127.0.0.1:7890 ' : '';
+}
+
+/* 取一份 JSON：先走设备代理，失败（或没代理）再直连。
+ * 返回 { j: 解析出的对象/null, via: 'proxy'|'direct' }。 */
+function _ota_get(url, out, max) {
+	let pa = _dev_proxy_arg();
+	let tries = pa ? [ pa, '' ] : [ '' ];
+	for (let p in tries) {
+		/* 走代理时加 --connect-timeout：代理进程假死时 8 秒就切直连，
+		   不要陪它耗到 -m 超时（下载 21MB 的那条路径另说）。 */
+		let ct = (p != '') ? '--connect-timeout 8 ' : '';
+		system(sprintf("curl -sS -m %d %s%s-H 'Accept: application/vnd.github+json' "
+		             + "-H 'User-Agent: sy108-ota' -o %s '%s' 2>/dev/null",
+		               max, p, ct, out, url));
+		let j = null;
+		try { j = json(_rd(out)); } catch (e) { j = null; }
+		if (type(j) == 'object') return { j: j, via: (p != '') ? 'proxy' : 'direct' };
+	}
+	return { j: null, via: 'direct' };
+}
+
 function ota_check() {
 	http.prepare_content('application/json; charset=UTF-8');
 
@@ -1672,17 +1708,20 @@ function ota_check() {
 	let api = 'https://api.github.com/repos/lai-art/sy108-mainline/releases/latest';
 	let rel = null;
 	let via = 'direct';
-	let urls = acc ? [ acc + api, api ] : [ api ];
-	for (let u in urls) {
-		let cmd = sprintf("curl -sS -m 10 -H 'Accept: application/vnd.github+json' " +
-		                  "-H 'User-Agent: sy108-ota' -o %s '%s' 2>/dev/null", tmpf, u);
+	/* 顺序：用户选的加速站 → 设备代理（mihomo 分流）→ 直连。
+	 * 设备代理这一档是 2026-12-02 加的：之前只能靠加速站，用户找不到"设代理"的
+	 * 地方，而设备上其实已经跑着 mihomo，直接借它出网就行。 */
+	if (acc != '') {
+		let cmd = sprintf("curl -sS -m 10 %s-H 'Accept: application/vnd.github+json' "
+		                + "-H 'User-Agent: sy108-ota' -o %s '%s' 2>/dev/null", '', tmpf, acc + api);
 		try { system(cmd); } catch (e) { }
-		let raw = _rd(tmpf);
-		try { rel = json(raw); } catch (e) { rel = null; }
-		if (type(rel) == 'object' && rel?.tag_name != null) {
-			via = (u == api) ? 'direct' : 'accel';
-			break;
-		}
+		try { rel = json(_rd(tmpf)); } catch (e) { rel = null; }
+		if (type(rel) == 'object' && rel?.tag_name != null) via = 'accel';
+	}
+	if (type(rel) != 'object' || rel?.tag_name == null) {
+		let g = _ota_get(api, tmpf, 12);
+		rel = g.j;
+		via = g.via;
 	}
 	if (type(rel) != 'object' || rel?.tag_name == null) {
 		http.write_json({ ok: false, error: 'nonet', local: _ota_local() });
@@ -1707,12 +1746,8 @@ function ota_check() {
 	let rsha = null;
 	if (lsha != null) {
 		let cf = '/tmp/.udx-ota-commit.json';
-		system(sprintf("curl -sS -m 8 -H 'Accept: application/vnd.github+json' "
-		             + "-H 'User-Agent: sy108-ota' -o %s "
-		             + "https://api.github.com/repos/lai-art/sy108-mainline/commits/%s 2>/dev/null",
-		               cf, rtag));
-		let cm = null;
-		try { cm = json(_rd(cf)); } catch (e) { cm = null; }
+		let cg = _ota_get('https://api.github.com/repos/lai-art/sy108-mainline/commits/' + rtag, cf, 10);
+		let cm = cg.j;
 		if (type(cm) == 'object' && cm?.sha != null) {
 			rsha = cm.sha;
 			if (index(rsha, lsha) == 0) update = false;   /* 本地 sha 是线上 sha 的前缀 → 同一提交 */
@@ -1744,6 +1779,8 @@ function ota_check() {
 		ok: true,
 		update: update,
 		via: via,
+		/* 前端据此显示「设备代理：开」—— 用户不用再去 PC 上配代理 */
+		devproxy: (_dev_proxy_arg() != ''),
 		version: rtag,
 		local: local,
 		local_tag: ltag,
@@ -1820,6 +1857,12 @@ function ota_download() {
 	}
 	/* 加速只影响下载地址，不改变"拿哪一份"的判断 */
 	let acc = _ota_accel();
+	/* 没选加速站就走设备代理（mihomo 分流）。给了加速站就尊重用户选择，
+	   不再叠代理 —— 加速站本身已是国内可达的中转，再套一层只会更慢。
+	   挂上代理后 github.com / objects.githubusercontent.com 命中 MATCH,PROXY
+	   走代理，而规则里的国内域名仍然是 DIRECT，等于「墙外走代理、国内直连」。 */
+	let pa = acc ? '' : _dev_proxy_arg();
+	let ct = pa ? '--connect-timeout 10 ' : '';
 	system(sprintf('rm -f %s %s %s %s', OTA_BIN, OTA_RC, OTA_SUM, OTA_SHA));
 	writefile(OTA_START, '' + time());
 	/* 两件事都丢后台，请求立刻返回：
@@ -1827,12 +1870,19 @@ function ota_download() {
 	        整个请求会被拖到超时）
 	     ② 拉 sysupgrade.bin
 	   -L 不能省：release 的下载地址是 302 到 objects.githubusercontent.com，
-	   不带 -L 存下来的是那个跳转页，不是固件。 */
-	let sums = (d?.sums != null) ? sprintf('curl -sSL -m 60 -o %s "%s%s"; ', OTA_SUM, acc, d.sums) : '';
-	/* -m 600：真连不上时别让 curl 挂半小时，10 分钟够慢速下完 21MB */
-	system(sprintf("sh -c '%scurl -sSL -m 600 -o %s \"%s%s\"; echo $? > %s' >/dev/null 2>&1 &",
-	               sums, OTA_BIN, acc, d.asset, OTA_RC));
-	http.write_json({ ok: true, total: d.size ?? 0 });
+	   不带 -L 存下来的是那个跳转页，不是固件。
+	   代理那条失败（退出码非 0）就立刻用直连再拉一遍，-o 会截断重写，
+	   不会把半截文件和完整文件拼在一起。 */
+	let sums = '';
+	if (d?.sums != null) {
+		sums = sprintf('curl -sSL -m 60 %s-o %s "%s%s"', pa, OTA_SUM, acc, d.sums);
+		if (pa != '') sums += sprintf(' || curl -sSL -m 60 -o %s "%s%s"', OTA_SUM, acc, d.sums);
+		sums += '; ';
+	}
+	let dl = sprintf('curl -sSL -m 600 %s%s-o %s "%s%s"', pa, ct, OTA_BIN, acc, d.asset);
+	if (pa != '') dl += sprintf(' || curl -sSL -m 600 -o %s "%s%s"', OTA_BIN, acc, d.asset);
+	system(sprintf("sh -c '%s%s; echo $? > %s' >/dev/null 2>&1 &", sums, dl, OTA_RC));
+	http.write_json({ ok: true, total: d.size ?? 0, proxy: (pa != '') });
 }
 
 function ota_progress() {

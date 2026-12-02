@@ -15,6 +15,63 @@ GZ=/etc/mihomo/mihomo.gz
 CONF_DIR=/etc/mihomo
 CONF=$CONF_DIR/config.yaml
 
+# 老版本升级上来时，/etc/mihomo/config.yaml 属于 conffiles，包里的新规则不会覆盖它
+# （opkg 会把新文件存成 config.yaml-opkg）。所以启动前做一次原地迁移：
+# 把「只有 DOMAIN-SUFFIX,cn + MATCH,PROXY」的旧规则换成 RULE-SET 分流表。
+# 迁移后跑一次 `-t` 校验，不通过就回滚，绝不让内核因为改配置起不来。
+ensure_split_rules() {
+	[ -f "$CONF" ] || return 0
+	[ -f "$CONF_DIR/rules/cn-domain.txt" ] || return 0
+	grep -q 'RULE-SET,cn-domain' "$CONF" && return 0
+
+	cp "$CONF" "$CONF.migrate.bak"
+	if grep -q '^rule-providers:' "$CONF"; then HASP=1; else HASP=0; fi
+
+	awk -v hasp="$HASP" '
+		/^rules:/ {
+			if (hasp == 0) {
+				print "rule-providers:"
+				print "  cn-domain:"
+				print "    type: file"
+				print "    behavior: classical"
+				print "    path: ./rules/cn-domain.txt"
+				print ""
+			}
+			print "rules:"
+			print "- IP-CIDR,127.0.0.0/8,DIRECT,no-resolve"
+			print "- IP-CIDR,192.168.0.0/16,DIRECT,no-resolve"
+			print "- IP-CIDR,10.0.0.0/8,DIRECT,no-resolve"
+			print "- IP-CIDR,172.16.0.0/12,DIRECT,no-resolve"
+			print "- RULE-SET,cn-domain,DIRECT"
+			print "- DOMAIN-SUFFIX,cn,DIRECT"
+			print "- MATCH,PROXY"
+			skip = 1
+			next
+		}
+		# 只丢掉旧 rules 段里的条目，遇到下一个顶层段就恢复输出
+		skip == 1 {
+			if ($0 ~ /^[ \t]*-/ || $0 ~ /^[ \t]*$/) next
+			skip = 0
+		}
+		{ print }
+	' "$CONF.migrate.bak" > "$CONF.new"
+
+	if [ -s "$CONF.new" ]; then
+		mv "$CONF.new" "$CONF"
+	else
+		rm -f "$CONF.new"
+		return 0
+	fi
+
+	if ! "$RUNTIME" -t -d "$CONF_DIR" -f "$CONF" >/tmp/mihomo-cfgtest.log 2>&1; then
+		mv "$CONF.migrate.bak" "$CONF"
+		logger -t mihomo "分流规则迁移校验失败，已回滚（见 /tmp/mihomo-cfgtest.log）"
+		return 0
+	fi
+	logger -t mihomo "已迁移为国内直连/国外走代理的分流规则"
+	rm -f "$CONF.migrate.bak"
+}
+
 start_service() {
 	# /tmp 是 tmpfs，重启必空：从 overlay 里的 gzip 存档解压出运行文件。
 	# 这样 overlay 只占 19.7MB 压缩包，而不是 55MB 解压文件。
@@ -38,6 +95,8 @@ start_service() {
 		logger -t mihomo "config missing: $CONF"
 		return 1
 	}
+
+	ensure_split_rules
 
 	procd_open_instance
 	procd_set_param command "$RUNTIME" -d "$CONF_DIR" -f "$CONF"
