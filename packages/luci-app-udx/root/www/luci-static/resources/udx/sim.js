@@ -8,8 +8,9 @@
  * 本模块只管数据与局部空态，避免两张 banner 互相覆盖。
  */
 
-/* beat = 后台每分钟的心跳，也要显示，否则用户看不出采样是否还活着 */
-var IDENTITY_KEYS = {sim : 1, slot : 1, operator : 1, error : 1, beat : 1, ipv4 : 1};
+/* 只显示真实变化；心跳已停用（用户 2026-12-02：列表全是心跳没有信息量），
+   这里不再放 beat，历史心跳记录也不会显示。 */
+var IDENTITY_KEYS = {sim : 1, slot : 1, operator : 1, error : 1, ipv4 : 1};
 
 function build() {
     var events = [];
