@@ -3744,7 +3744,7 @@ function otaOpen(){
 		+'<div class="ota-devpx" id="ota-devpx" style="font-size:12px;line-height:1.5;margin:2px 0 8px;color:var(--t2)">'
 		+(r.devproxy
 			? '设备代理：<b style="color:#16a34a">已运行</b> · GitHub / Google 等国外地址走代理，国内地址直连'
-			: '设备代理：<b>未运行</b> · 到「网络 → 代理」启动 mihomo 后，检查更新和下载会自动分流')
+			: '设备代理：<b>未运行</b> · 到「SY108 → 代理」启动 mihomo 后，检查更新和下载会自动分流')
 		+'</div>'
 		+'<div class="mxf-acc">'
 		/* 默认勾选：直连的延迟低，但下几十 MB 的固件容易被中断/限速。
@@ -3870,7 +3870,7 @@ function otaOpen(){
 				var why=(rc==='6'||rc==='7'||rc==='28')
 					? '连不上下载服务器（国外线路不通）'
 					: ('下载失败（curl '+rc+'）');
-				setNote(why+'。到「网络 → 代理」启动 mihomo 后会自动走代理重试，也可打开下面的「下载加速」','bad');
+				setNote(why+'。到「SY108 → 代理」启动 mihomo 后会自动走代理重试，也可打开下面的「下载加速」','bad');
 				dlBtn.disabled=false;dlBtn.textContent='重新下载';
 				return;
 			}
