@@ -1,10 +1,15 @@
 'use strict';
 'require view';
 'require udx';
+'require udx.network as networkUI';
+'require udx.sim as simUI';
+'require udx.advanced as advancedUI';
 
-/* Overview is a read-only dashboard: it answers "is it up, how good is the
- * signal, what am I paying for" in one screen. No form, no readonly inputs, no
- * configuration — changing anything lives in "Mobile network". */
+/* 数据看板：信号环 + 存储 + 原「移动网络 / SIM卡 / 高级」的全部功能卡片。
+ * 按用户要求把三个子页合并进来并删掉它们的菜单项，因此这里不再只读：
+ * 连接、频段、运营商、APN 表单与 AT 终端、IMEI 写入都可直接操作。
+ * 构建逻辑在 udx/network.js / udx/sim.js / udx/advanced.js 三个模块里，
+ * 本视图只负责装配卡片与统一轮询——构造一次，update() 刷新，不重建表单。 */
 var BRANDS = {
     china_mobile : 'China Mobile',
     china_unicom : 'China Unicom',
@@ -31,11 +36,23 @@ var MOUNT_LABEL = {
 
 return view.extend({
     load : function() {
-        return udx.getStatus();
+        return Promise.all([
+            udx.getStatus(),
+            L.resolveDefault(udx.getAPN(), {})
+        ]).then(function(rows) {
+            return networkUI.build(rows[0], rows[1]);
+        }).then(function(parts) {
+            parts.sim = simUI.build();
+            parts.advanced = advancedUI.build();
+            return parts;
+        });
     },
     render : function(initial) {
         udx.injectStyles();
-        var snapshot = initial || {};
+        /* initial 是 load() 组装好的对象；状态轮询只认 parts.status，
+           把整个对象传给 udx.cellular() 会得到空状态。 */
+        var parts = initial;
+        var snapshot = parts.status || {};
 
         function c(d) {
             return udx.cellular(d);
@@ -245,6 +262,62 @@ return view.extend({
         var storage = udx.card(_('Disk space'), {wide : true});
         storage.node.classList.add('udx-disk-card');
 
+        /* ---------------- 合并进来的功能卡片 ----------------
+         * 原移动网络/SIM卡/高级三个子页的 panel 全部转成 udx.card。
+         * appendChild 是移动节点，事件与闭包引用不会丢；不要再挂 p.node，
+         * 否则会出现双重边框与双重内边距。 */
+        function featureCard(title, id) {
+            var card = udx.card(title, {wide : true});
+            card.node.classList.add('udx-feature-card');
+            if (id)
+                card.node.id = id;
+            return card;
+        }
+        function panelCard(title, p, id) {
+            var card = featureCard(title, id);
+            var hint = p.head && p.head.children[1];
+            if (hint && hint.textContent)
+                card.body.appendChild(E('div', {class : 'udx-note udx-feature-hint'}, hint.textContent));
+            card.body.appendChild(p.body);
+            card.body.appendChild(p.foot);
+            return card.node;
+        }
+
+        /* 表单在 load() 里已 render 成 Promise，这里一次性塞进各自的面板 */
+        parts.connection.panel.body.appendChild(parts.forms[0]);
+        parts.bands.panel.body.appendChild(parts.forms[1]);
+        parts.bands.panel.body.appendChild(parts.bands.applied.node);
+        parts.apn.panel.body.appendChild(parts.forms[2]);
+
+        var lockPanel = udx.panel(_('Cell locks'));
+        lockPanel.body.appendChild(parts.bands.locks.node);
+
+        var networkCards = [
+            panelCard(_('Connection'), parts.connection.panel, 'udx-connection'),
+            panelCard(_('Band locking'), parts.bands.panel, 'udx-band-locking'),
+            panelCard(_('Serving and neighbouring cells'), parts.bands.cellPanel, 'udx-serving-cells'),
+            panelCard(_('Cell locks'), lockPanel, 'udx-cell-locks'),
+            panelCard(_('Registration'), parts.operators.panel, 'udx-registration'),
+            panelCard(_('Operator scan'), parts.operators.scanPanel, 'udx-operator-scan'),
+            panelCard(_('Manual registration'), parts.operators.manualPanel, 'udx-manual-registration'),
+            panelCard(_('Current APN'), parts.apn.panel, 'udx-current-apn'),
+            panelCard(_('Templates'), parts.apn.templatePanel, 'udx-apn-templates'),
+            panelCard(_('Carrier APNs'), parts.apn.providerPanel, 'udx-carrier-apns')
+        ];
+
+        var simIdentity = featureCard(_('Identification result'), 'udx-sim-identification');
+        simIdentity.body.appendChild(parts.sim.rows.node);
+        simIdentity.body.appendChild(parts.sim.empty);
+        var simCards = [
+            simIdentity.node,
+            panelCard(_('Recent card activity'), parts.sim.records, 'udx-sim-activity'),
+            panelCard(_('Re-identify'), parts.sim.actions, 'udx-sim-reidentify')
+        ];
+        var advancedCards = [
+            panelCard(_('AT terminal'), parts.advanced.at, 'udx-at-terminal'),
+            panelCard(_('IMEI'), parts.advanced.imeiPanel, 'udx-imei')
+        ];
+
         /* ---------------- recent events + actions ---------------- */
         var events = udx.panel(_('Recent events'), _('Last 20, this session only'));
         var eventBody = E('div', {});
@@ -261,7 +334,8 @@ return view.extend({
                 return udx.execute('connect', {automatic : false});
             });
         });
-        var diagnose = E('a', {class : 'cbi-button cbi-button-action', href : L.url('admin/udx/sim')},
+        /* SIM 页已并入看板，诊断卡片就在本页，改用锚点而非已删除的路由 */
+        var diagnose = E('a', {class : 'cbi-button cbi-button-action', href : '#udx-sim-identification'},
                          _('SIM problem? Go to diagnostics'));
         events.foot.appendChild(refresh);
         events.foot.appendChild(reconnect);
@@ -278,8 +352,7 @@ return view.extend({
             return rows;
         }
 
-        function updateEvents(d) {
-            var list = udx.accumulateEvents(d);
+        function updateEvents(list) {
             eventBody.textContent = '';
             if (!list.length) {
                 eventBody.appendChild(E('div', {class : 'udx-empty'},
@@ -491,7 +564,14 @@ return view.extend({
             storage.body.appendChild(E('div', {class : 'udx-note', style : 'margin-top:8px'},
                                        _('Below 70% is normal, 70-85% is filling up, above 85% needs attention. Read-only volumes are listed but not coloured.')));
 
-            updateEvents(d);
+            /* 事件只算一次，同时喂给最近事件与 SIM 活动卡，避免重复插入 */
+            var eventList = udx.accumulateEvents(d);
+            updateEvents(eventList);
+            parts.connection.update(d);
+            parts.bands.update(d);
+            parts.operators.update(d);
+            parts.apn.update(d);
+            parts.sim.update(d, eventList);
 
             /* ---- action availability: fail-open on stale snapshots ---- */
             var reason = udx.readonlyReason(d, 'connect');
@@ -500,16 +580,42 @@ return view.extend({
             refresh.disabled = false;
         }
 
-        var error = udx.watch(udx.getStatus, update, initial);
-        /* The banner depends on the test state as well as the snapshot, and the
-         * snapshot may be up to five seconds old when a run starts or ends. */
-        udx.speedWatch(function() {
+        var error = udx.watch(udx.getStatus, update, parts.status);
+        /* 测速开始/结束会让状态快照滞后；banner 与连接页按钮都依赖测速态。
+           整个页面只订阅一次 speedWatch，避免重复回调。 */
+        udx.speedWatch(function(state) {
+            parts.connection.onSpeed(state);
             paintBanner(snapshot);
         });
+
+        /* 旧 cellular 入口带 ?tab=radio 等参数，现在没有 tab 了。
+           只做滚动定位，绝不隐藏卡片——所有卡片都必须可见。 */
+        (function() {
+            var raw = String((window.location.search || '') + (window.location.hash || ''));
+            var found = /[?&#]tab=([a-z]+)/i.exec(raw);
+            if (!found)
+                return;
+            var targets = {
+                connect : 'udx-connection', radio : 'udx-band-locking',
+                bands : 'udx-band-locking', cells : 'udx-serving-cells',
+                ops : 'udx-registration', operator : 'udx-registration',
+                operators : 'udx-registration', apn : 'udx-current-apn'
+            };
+            var id = targets[found[1].toLowerCase()];
+            if (!id)
+                return;
+            window.setTimeout(function() {
+                var node = document.getElementById(id);
+                if (node)
+                    node.scrollIntoView();
+            }, 0);
+        })();
+
+        var cards = [ signal.node, storage.node ]
+            .concat(networkCards).concat(simCards).concat(advancedCards);
         return E('div', {class : 'udx-page'}, [
             banner.node, error,
-            E('div', {class : 'udx-cards'},
-              [ signal.node, storage.node ]),
+            E('div', {class : 'udx-cards'}, cards),
             events.node
         ]);
     },

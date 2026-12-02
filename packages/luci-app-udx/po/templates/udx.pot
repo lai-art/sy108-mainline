@@ -797,6 +797,9 @@ msgstr ""
 msgid "Network mode"
 msgstr ""
 
+msgid "Network panel"
+msgstr ""
+
 msgid "New template name"
 msgstr ""
 

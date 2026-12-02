@@ -798,6 +798,9 @@ msgstr "网络控制"
 msgid "Network mode"
 msgstr "网络模式"
 
+msgid "Network panel"
+msgstr "网络面板"
+
 msgid "New template name"
 msgstr "新模板名称"
 

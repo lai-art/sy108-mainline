@@ -186,7 +186,7 @@ html .P{max-width:none !important;}
 <div class="wfm-bd" style="padding:20px 24px">
 <div id="ncfg-body"><div style="opacity:.6;font-size:13px"><i class="fas fa-circle-notch fa-spin"></i> 正在读取…</div></div>
 </div>
-<div class="wfm-ft"><div class="wfm-act"><a class="wfm-adv" href="{{ '/cgi-bin/luci/admin/udx/network' }}" title="打开「移动网络」完整设置页"><i class="fas fa-sliders-h" aria-hidden="true"></i>更多设置</a><button type="button" onclick="ncfgClose()">取消</button><button type="button" class="pri" id="ncfg-ok" onclick="ncfgSave()"><i class="fas fa-check"></i> 保存并应用</button></div></div>
+<div class="wfm-ft"><div class="wfm-act"><a class="wfm-adv" href="{{ '/cgi-bin/luci/admin/udx/overview' }}" title="打开数据看板中的移动网络设置区"><i class="fas fa-sliders-h" aria-hidden="true"></i>更多设置</a><button type="button" onclick="ncfgClose()">取消</button><button type="button" class="pri" id="ncfg-ok" onclick="ncfgSave()"><i class="fas fa-check"></i> 保存并应用</button></div></div>
 </div>
 </div>
 
@@ -359,7 +359,7 @@ html .P{max-width:none !important;}
 <div class="wfm-f"><label>WAN 地址</label><span id="pcw-cell-ip" style="align-self:center;font-weight:600;font-family:monospace">--</span></div>
 </div>
 <div class="pc-pd">本机 WAN 是蜂窝模组（wwan0），由「移动网络」页管理；宽带拨号 / 静态 IP 不适用于这台设备。</div>
-<div class="wfm-act"><a class="wfm-adv" id="pcw-cell-go" href="{{ '/cgi-bin/luci/admin/udx/network' }}" title="APN、网络模式、频段与小区锁都在「移动网络」页"><i class="fas fa-tower-broadcast" aria-hidden="true"></i>前往移动网络</a><button type="button" onclick="pcClose('w')">关闭</button></div>
+<div class="wfm-act"><a class="wfm-adv" id="pcw-cell-go" href="{{ '/cgi-bin/luci/admin/udx/overview' }}" title="APN、网络模式、频段与小区锁都在数据看板中"><i class="fas fa-tower-broadcast" aria-hidden="true"></i>前往数据看板</a><button type="button" onclick="pcClose('w')">关闭</button></div>
 </div>
 <div id="pcw-f-pppoe" hidden>
 <div class="wfm-f"><label for="pcw-user">宽带账号</label><input type="text" id="pcw-user" maxlength="128" autocomplete="off" spellcheck="false" placeholder="运营商提供的宽带账号"></div>

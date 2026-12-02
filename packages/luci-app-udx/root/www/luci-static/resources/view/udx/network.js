@@ -1,3 +1,6 @@
+/* DEPRECATED 2026-12-02: 功能已搬到 resources/udx/network.js，
+ * 由 view/udx/overview.js 与 view/udx/panel.js 复用。本文件已从菜单移除，
+ * 仅为旧书签留一个跳转，请勿在此继续添加功能。 */
 'use strict';
 'require view';
 'require form';

@@ -1,3 +1,5 @@
+/* DEPRECATED 2026-12-02: 功能已搬到 resources/udx/advanced.js，
+ * 由 view/udx/overview.js 复用。本文件已从菜单移除，请勿在此继续添加功能。 */
 'use strict';
 'require view';
 'require ui';

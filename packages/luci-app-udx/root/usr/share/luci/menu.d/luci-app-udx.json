@@ -24,25 +24,12 @@
    ]
   }
  },
- "admin/udx/network": {
-  "title": "Mobile network",
+ "admin/udx/panel": {
+  "title": "Network panel",
   "order": 20,
   "action": {
    "type": "view",
-   "path": "udx/network"
-  },
-  "depends": {
-   "acl": [
-    "luci-app-udx"
-   ]
-  }
- },
- "admin/udx/sim": {
-  "title": "SIM card",
-  "order": 30,
-  "action": {
-   "type": "view",
-   "path": "udx/sim"
+   "path": "udx/panel"
   },
   "depends": {
    "acl": [
@@ -69,19 +56,6 @@
   "action": {
    "type": "view",
    "path": "udx/hardware"
-  },
-  "depends": {
-   "acl": [
-    "luci-app-udx"
-   ]
-  }
- },
- "admin/udx/advanced": {
-  "title": "Advanced",
-  "order": 60,
-  "action": {
-   "type": "view",
-   "path": "udx/advanced"
   },
   "depends": {
    "acl": [
