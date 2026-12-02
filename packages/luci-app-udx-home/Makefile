@@ -40,6 +40,7 @@ define Package/luci-app-udx-home/install
 	chmod 0755 $(1)/usr/libexec/udx-egress-probe
 	chmod 0755 $(1)/usr/libexec/udx-netusage
 	chmod 0755 $(1)/etc/init.d/udx-netusage
+	chmod 0755 $(1)/etc/uci-defaults/96-udx-netusage-init
 endef
 
 $(eval $(call BuildPackage,luci-app-udx-home))

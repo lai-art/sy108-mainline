@@ -1,27 +1,21 @@
 #!/bin/sh
-# mihomo-fetch —— 下载并安装 mihomo 静态二进制
+# mihomo-fetch —— 拉一份新版内核到 /tmp 做「热更新」
 #
-# 为什么不打包进固件：镜像 squashfs 只有 14MB，而 mihomo 静态二进制
-# 55MB（解压后）。塞不进去，也不该塞 —— 不是所有用户都要代理。
+# 从「内核内置进固件」之后，这个脚本不再负责安装，只负责临时换一版试试：
+#   * 内置版在 /usr/bin/mihomo，在 squashfs 里，只读、不占内存，重启一定回到它；
+#   * 本脚本把指定版本解到 /tmp/mihomo-bin（tmpfs，占 55MB 内存），
+#     init 启动时优先用它；重启即失效，等于天然的「回滚」。
+# 所以这里既不写 overlay（省 19.7MB），也不动 /usr/bin/mihomo。
 #
-# 下载策略（按顺序尝试，第一个成功就停）：
-#   1. 直连 github.com        —— 部分网络环境可达
-#   2. gh-proxy 类加速        —— 大陆环境通常需要
-# 每个源都用 curl -C - 续传，弱网下一次没下完可以接着来。
-#
-# 校验：比对 gzip 完整性（gzip -t）。不做 sha256 —— 官方不提供稳定
-# 的 sha 文件，而 gzip 校验已经能挡住截断/损坏的包。
+# 下载策略（按顺序尝试，第一个成功就停）：直连 GitHub → gh-proxy 类加速。
+# 每个源都用 curl -C - 续传；校验只用 gzip -t —— 官方不提供稳定 sha 文件，
+# 而 gzip 完整性检查已经能挡住截断/损坏的包（内置版本在构建期是按 sha256 校验的）。
 
 set -e
 
 VERSION="${MIHOMO_VERSION:-v1.19.34}"
-ARCH=aarch64
 FILE="mihomo-linux-arm64-${VERSION}.gz"
-TMP=/tmp/mihomo-dl
-# 镜像压缩版存 overlay（约 19.7MB），运行版解压到 tmpfs。
-# 原来直接把 55MB 解压文件写进 /usr/bin，overlay 只剩 10MB，
-# 这台板子的 UBI 又没有空闲卷可以挪（2026-12-02 实测）。
-GZ=/etc/mihomo/mihomo.gz
+TMP=/tmp/mihomo-dl.gz
 RUNTIME=/tmp/mihomo-bin
 BIN=/usr/bin/mihomo
 
@@ -32,10 +26,9 @@ https://gh-proxy.org/https://github.com/MetaCubeX/mihomo/releases/download/${VER
 https://ghfast.top/https://github.com/MetaCubeX/mihomo/releases/download/${VERSION}/${FILE}
 "
 
-# 已有压缩存档 + 本次运行文件都在，就不重复下载
-if [ -f "$GZ" ] && [ -x "$RUNTIME" ] && [ "${1:-}" != "--force" ]; then
-	echo "mihomo 已存在：$($RUNTIME -v 2>/dev/null | head -1)"
-	echo "需要重装请加 --force"
+if [ -x "$RUNTIME" ] && [ "${1:-}" != "--force" ]; then
+	echo "热更新版已存在：$($RUNTIME -v 2>/dev/null | head -1)"
+	echo "重新获取请加 --force"
 	exit 0
 fi
 
@@ -44,38 +37,36 @@ echo "目标：$FILE"
 ok=0
 for u in $URLS; do
 	echo "尝试 $u"
-	# -C - 断点续传；只有真的拿到完整文件才认为成功
-	if curl -sSL -m 600 -C - -o "$TMP.gz" "$u" 2>/dev/null && [ -s "$TMP.gz" ]; then
-		if gzip -t "$TMP.gz" 2>/dev/null; then
+	if curl -sSL -m 600 -C - -o "$TMP" "$u" 2>/dev/null && [ -s "$TMP" ]; then
+		if gzip -t "$TMP" 2>/dev/null; then
 			ok=1
 			break
 		fi
 		echo "  包不完整，换下一个源"
-		rm -f "$TMP.gz"
+		rm -f "$TMP"
 	else
-		rm -f "$TMP.gz"
+		rm -f "$TMP"
 	fi
 done
 
 [ "$ok" = "1" ] || {
 	echo "下载失败：所有源都不可用。"
-	echo "可以手动下载后放到 /tmp/mihomo-dl.gz 再执行本脚本一次。"
+	echo "可以手动下载 $FILE 放到 /tmp/mihomo-dl.gz 再执行本脚本一次。"
 	exit 1
 }
 
-echo "存档到 $GZ ..."
-mkdir -p /etc/mihomo
-mv "$TMP.gz" "$GZ"
-
-echo "解压到 $RUNTIME（tmpfs，不占 overlay）..."
-gunzip -c "$GZ" > "$RUNTIME.new"
+echo "解压到 $RUNTIME（tmpfs，重启即失效）..."
+gunzip -c "$TMP" > "$RUNTIME.new"
 chmod 755 "$RUNTIME.new"
 mv "$RUNTIME.new" "$RUNTIME"
+rm -f "$TMP"
 
-# 兼容老的调用路径：/usr/bin/mihomo 指向 tmpfs 上的运行文件
-if [ ! -L "$BIN" ]; then
+# 不建 /usr/bin/mihomo → /tmp 的符号链接：/tmp 重启必空，符号链接留在 overlay 里
+# 会变成悬挂项，init 里判断 -x 失败，看起来像"内核丢了"。init 本身已经优先用
+# /tmp/mihomo-bin，不需要这一层。
+if [ -e "$BIN" ] && [ -L "$BIN" ]; then
 	rm -f "$BIN"
-	ln -s "$RUNTIME" "$BIN"
 fi
 
 echo "完成：$($RUNTIME -v 2>/dev/null | head -1)"
+echo "重启后回到固件内置版本；要立刻生效：/etc/init.d/mihomo restart"

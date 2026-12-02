@@ -10,7 +10,10 @@ STOP=10
 USE_PROCD=1
 
 PROG=/usr/bin/mihomo
-RUNTIME=/tmp/mihomo-bin
+# 热更新落点：mihomo-fetch 下载新版时解到这里，只对本次开机有效。
+# 固件内置的内核在 /usr/bin/mihomo（squashfs，直接 mmap 执行，不占 tmpfs）。
+HOT=/tmp/mihomo-bin
+RUNTIME=$PROG
 GZ=/etc/mihomo/mihomo.gz
 CONF_DIR=/etc/mihomo
 CONF=$CONF_DIR/config.yaml
@@ -163,22 +166,24 @@ ensure_split_rules() {
 }
 
 start_service() {
-	# /tmp 是 tmpfs，重启必空：从 overlay 里的 gzip 存档解压出运行文件。
-	# 这样 overlay 只占 19.7MB 压缩包，而不是 55MB 解压文件。
-	if [ ! -x "$RUNTIME" ]; then
-		[ -f "$GZ" ] || {
-			logger -t mihomo "二进制存档缺失：$GZ，请先执行 /usr/libexec/mihomo-fetch"
-			return 1
+	# 选运行文件：热更新版优先（/tmp），否则用固件内置的 /usr/bin/mihomo。
+	# 内置之后这里不再需要"开机解压 55MB 到 tmpfs"——那一步白占 56MB 内存。
+	if [ -x "$HOT" ]; then
+		RUNTIME=$HOT
+	else
+		RUNTIME=$PROG
+	fi
+	# 兜底：内置文件被删了但 overlay 里还有旧 gz（老版本的残留），就照旧解开。
+	if [ ! -x "$RUNTIME" ] && [ -f "$GZ" ]; then
+		gunzip -c "$GZ" > "$HOT.new" 2>/dev/null && {
+			chmod 755 "$HOT.new"
+			mv "$HOT.new" "$HOT"
+			RUNTIME=$HOT
+			logger -t mihomo "内置内核缺失，已从 $GZ 解出热更新副本"
 		}
-		gunzip -c "$GZ" > "$RUNTIME.new" 2>/dev/null || {
-			logger -t mihomo "解压失败：$GZ"
-			return 1
-		}
-		chmod 755 "$RUNTIME.new"
-		mv "$RUNTIME.new" "$RUNTIME"
 	fi
 	[ -x "$RUNTIME" ] || {
-		logger -t mihomo "binary missing: $RUNTIME"
+		logger -t mihomo "binary missing: $PROG（可执行 /usr/libexec/mihomo-fetch 获取）"
 		return 1
 	}
 	[ -f "$CONF" ] || {
