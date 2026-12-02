@@ -4213,6 +4213,63 @@ html[data-darkmode="true"] .bn-range::-webkit-slider-thumb{background:#0a0a0a;bo
   font-size: 12px !important;
 }
 
+/* 订阅源行（uci 层）：名称 + 状态 + URL + 操作按钮，比统计行更"管理" */
+:root:not(#mwrt-nope) .udx-proxy-sources {
+  margin-bottom: 10px;
+}
+:root:not(#mwrt-nope) .udx-proxy-src {
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--cbi-bg);
+}
+:root:not(#mwrt-nope) .udx-proxy-src-off {
+  opacity: .55;
+}
+:root:not(#mwrt-nope) .udx-proxy-src-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+:root:not(#mwrt-nope) .udx-proxy-src-name {
+  font-weight: 600;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root:not(#mwrt-nope) .udx-proxy-src-state {
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+:root:not(#mwrt-nope) .udx-proxy-src-url {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--cbi-text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root:not(#mwrt-nope) .udx-proxy-src-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* 弹窗里的表单 */
+:root:not(#mwrt-nope) .udx-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--cbi-text-dim);
+}
+:root:not(#mwrt-nope) .udx-form input {
+  width: 100%;
+}
+
 :root:not(#mwrt-nope) .udx-proxy-actions-row {
   display: flex;
   align-items: center;

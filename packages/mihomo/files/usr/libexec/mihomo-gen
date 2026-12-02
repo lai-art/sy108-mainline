@@ -1,0 +1,156 @@
+#!/bin/sh
+# mihomo-gen —— 根据 uci 配置生成 mihomo 的 config.yaml
+#
+# 为什么要有这一层：用户要能自己加订阅，但 mihomo 的 proxy-providers
+# 是写死在 YAML 里的，手改容易把缩进搞坏。所以源列表放 uci（/etc/config/mihomo），
+# 每次改动调本脚本重建 YAML。
+#
+# 生成的规则：
+#   * 每个 enabled=1 的 source 变成一个 proxy-provider
+#   * PROXY 组用 use 引入所有 provider 的全部节点（这样前端才能直接选具体节点）
+#   * 自动选择 用 url-test 在所有 provider 里挑最快的
+#   * 内网/CIDR 走 DIRECT，其余走 PROXY
+#
+# 不改动 config.yaml 里的 DNS / 端口等固定部分 —— 那些在模板里。
+
+set -e
+
+OUT="${1:-/etc/mihomo/config.yaml}"
+TMP="${OUT}.new"
+
+log() { logger -t mihomo-gen "$*" 2>/dev/null || true; }
+
+# ---------- 1. 读 uci ----------
+# 用 uci -X show 取原始值，避免 shell 被特殊字符影响。
+sources=$(uci -q show mihomo 2>/dev/null | sed -n "s/^mihomo\.\([^.=]*\)\.name='\(.*\)'$/\1|\2/p")
+
+if [ -z "$sources" ]; then
+	log "no sources configured"
+	echo "mihomo-gen: /etc/config/mihomo 里没有任何订阅源" >&2
+	exit 1
+fi
+
+# ---------- 2. 写模板头 ----------
+cat > "$TMP" <<'HEAD'
+# 本文件由 /usr/libexec/mihomo-gen 自动生成，请勿手工编辑。
+# 要加订阅请改 /etc/config/mihomo（或走界面「代理 → 添加订阅源」）。
+mixed-port: 7890
+allow-lan: false
+bind-address: 127.0.0.1
+mode: rule
+log-level: warning
+ipv6: true
+external-controller: 127.0.0.1:9090
+secret: ''
+profile:
+  store-selected: true
+
+dns:
+  enable: true
+  listen: 127.0.0.1:1053
+  ipv6: false
+  enhanced-mode: normal
+  nameserver:
+  - 223.5.5.5
+  - 119.29.29.29
+  default-nameserver:
+  - 223.5.5.5
+
+proxy-providers:
+HEAD
+
+# ---------- 3. 逐个 source 生成 provider ----------
+n=0
+prov_names=""
+echo "$sources" | while IFS='|' read -r sec label; do
+	[ -n "$sec" ] || continue
+
+	on=$(uci -q get "mihomo.$sec.enabled")
+	[ "$on" = "1" ] || continue
+
+	url=$(uci -q get "mihomo.$sec.url")
+	[ -n "$url" ] || continue
+
+	iv=$(uci -q get "mihomo.$sec.interval")
+	[ -n "$iv" ] || iv=43200
+
+	# provider 名要用 uci 段名（ASCII、唯一），不能用中文 label
+	cat >> "$TMP" <<PROV
+  $sec:
+    type: http
+    url: $url
+    path: ./providers/$sec.yaml
+    interval: $iv
+    health-check:
+      enable: true
+      url: http://www.gstatic.com/generate_204
+      interval: 600
+      lazy: true
+      timeout: 5000
+PROV
+done
+
+# ---------- 4. proxy-groups ----------
+# 重新扫一遍拿 provider 名（上面的 while 在子 shell 里，变量传不出来）
+prov_list=$(echo "$sources" | while IFS='|' read -r sec label; do
+	[ -n "$sec" ] || continue
+	[ "$(uci -q get "mihomo.$sec.enabled")" = "1" ] || continue
+	[ -n "$(uci -q get "mihomo.$sec.url")" ] || continue
+	echo "  - $sec"
+done)
+
+if [ -z "$prov_list" ]; then
+	log "all sources disabled"
+	echo "mihomo-gen: 所有订阅源都被禁用了" >&2
+	exit 1
+fi
+
+cat >> "$TMP" <<'GROUPS'
+proxy-groups:
+# PROXY 用 use 直接引入所有 provider 的节点。
+# 只放子组的话，PROXY.all 里只有子组名，前端从节点列表点具体节点
+# 会报 "proxy not exist" —— 那个节点不在 PROXY 的候选里。
+- name: PROXY
+  type: select
+  proxies:
+  - 自动选择
+  - DIRECT
+  use:
+GROUPS
+
+echo "$prov_list" >> "$TMP"
+
+cat >> "$TMP" <<'GROUPS2'
+- name: 自动选择
+  type: url-test
+  url: http://www.gstatic.com/generate_204
+  interval: 300
+  tolerance: 50
+  lazy: true
+  use:
+GROUPS2
+
+echo "$prov_list" >> "$TMP"
+
+cat >> "$TMP" <<'RULES'
+
+rules:
+- IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+- IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+- IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+- IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+- DOMAIN-SUFFIX,cn,DIRECT
+- MATCH,PROXY
+RULES
+
+# ---------- 5. 校验后落盘 ----------
+if /usr/bin/mihomo -t -d /etc/mihomo -f "$TMP" >/dev/null 2>&1; then
+	mv "$TMP" "$OUT"
+	log "generated $OUT ok"
+	echo "ok"
+else
+	echo "mihomo-gen: 生成的配置未通过校验，已保留旧配置" >&2
+	/usr/bin/mihomo -t -d /etc/mihomo -f "$TMP" 2>&1 | tail -3 >&2
+	rm -f "$TMP"
+	exit 1
+fi
