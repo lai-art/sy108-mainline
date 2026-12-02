@@ -5892,8 +5892,10 @@ window.EG={state:function(){return {open:isOpen,req:!!cur,pts:CH.pts.length,tm:!
    活动连接）之前。必须是独立容器 —— #dv-meta 每 1.8 秒整块重写 innerHTML，
    放进去会被冲掉。
 
-   右栏只有 260~320px 宽，所以版式全单列：大数字 → 进度条 → 国内 → 国外 →
-   今日 / 上下行 → 两个按钮。两列并排在这个宽度会挤成一团。
+   s145 改版（用户 2026-12-02 要求）：
+     卡面只留概览 —— 本月已用、进度、下行 / 上行，末尾一行「详情」；
+     国内 / 国外、今日、设置上限、清零全部收进「点卡片弹出的浮窗」。
+   右栏只有 260~320px 宽，原来六行信息全摊在卡上，扫一眼抓不到重点。
 
    数据：
      .../netusage        读（used / remain / 国内 / 国外 / 今日）
@@ -5909,10 +5911,15 @@ window.EG={state:function(){return {open:isOpen,req:!!cur,pts:CH.pts.length,tm:!
  var U_SET='/cgi-bin/luci/admin/fancontrol/netusage_set';
  var U_RST='/cgi-bin/luci/admin/fancontrol/netusage_reset';
  var POLL=30000;
+ var RST_LBL='<i class="fas fa-rotate-left"></i>清零';
+ var CFM_LBL='<i class="fas fa-triangle-exclamation"></i>确认清零';
 
- var data=null, busy=false, armed=0;
+ var data=null,busy=false,armed=0,isOpen=false,lastFocus=null;
 
  function el(id){return document.getElementById(id);}
+ /* 卡面和浮窗各有一套节点，id 不能撞：卡面 nu-*，浮窗 nu-p-* / 其余固定名。 */
+ function set(id,v){var e=el(id);if(e)e.textContent=v;}
+ function setHTML(id,v){var e=el(id);if(e)e.innerHTML=v;}
 
  /* 字节 → "1.24 GB" / "480 MB"。不用页面别处的 fmtKB：那个吃 KB 且没有 GB 档，
     而一个月的蜂窝流量轻松上几十 GB。 */
@@ -5926,27 +5933,60 @@ window.EG={state:function(){return {open:isOpen,req:!!cur,pts:CH.pts.length,tm:!
  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){
   return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 
+ /* ---------- 卡面：只有概览 ---------- */
  function skeleton(){
   host.innerHTML=
-   '<div class="cd nu-card">'
-   +'<div class="nu-hd"><div class="cd-t"><i class="fas fa-chart-pie"></i> 蜂窝流量统计</div>'
+   '<div class="nu-card" id="nu-card" role="button" tabindex="0" aria-haspopup="dialog"'
+   +' aria-label="蜂窝流量统计，点击查看国内国外与详细用量">'
+   +'<div class="nu-hd"><i class="fas fa-signal"></i><span class="nu-tt">蜂窝流量</span>'
    +'<span class="nu-cyc" id="nu-cyc"></span></div>'
    +'<div class="nu-hero"><b class="nu-v" id="nu-used">--</b><span class="nu-remain" id="nu-remain"></span></div>'
    +'<div class="nu-bar"><i id="nu-bar"></i></div>'
-   +'<div class="nu-sub"><span id="nu-pct">读取中…</span><span id="nu-limit"></span></div>'
+   +'<div class="nu-sub" id="nu-pct">读取中…</div>'
+   +'<div class="nu-io">'
+   +'<span class="nu-ioi dn"><i class="fas fa-arrow-down"></i><b id="nu-dn">--</b></span>'
+   +'<span class="nu-ioi up"><i class="fas fa-arrow-up"></i><b id="nu-up">--</b></span>'
+   +'<span class="nu-more">详情<i class="fas fa-chevron-right"></i></span>'
+   +'</div>'
+   +'</div>';
+
+  var c=el('nu-card');
+  c.onclick=openPop;
+  c.onkeydown=function(e){
+   if(e.key==='Enter'||e.key===' '){e.preventDefault();openPop();}
+  };
+ }
+
+ /* ---------- 浮窗：详细用量 + 设置上限 + 清零 ----------
+    挂在 #P 下而不是 body：样式全是 `.P .nu-*`，出了 .P 就全丢。 */
+ function buildPop(){
+  var root=document.getElementById('P')||host.parentNode||document.body;
+  var d=document.createElement('div');
+  d.className='nu-mask';d.id='nu-mask';
+  d.innerHTML=
+   '<div class="nu-pop" role="dialog" aria-modal="true" aria-labelledby="nu-ptt">'
+   +'<button type="button" class="nu-x" id="nu-x" aria-label="关闭"><i class="fas fa-xmark"></i></button>'
+   +'<div class="nu-ph"><i class="fas fa-signal"></i><span class="nu-pht" id="nu-ptt">蜂窝流量统计</span>'
+   +'<span class="nu-pcyc" id="nu-p-cyc"></span></div>'
+   +'<div class="nu-pnum"><b class="nu-pv" id="nu-p-used">--</b><span class="nu-remain" id="nu-p-remain"></span></div>'
+   +'<div class="nu-bar big"><i id="nu-p-bar"></i></div>'
+   +'<div class="nu-pmeta"><span id="nu-p-pct">读取中…</span><span id="nu-p-limit"></span></div>'
    +'<div class="nu-row cn"><span class="nu-rl"><i class="fas fa-location-dot"></i>国内</span>'
    +'<b class="nu-rv" id="nu-cn">--</b><span class="nu-rp" id="nu-cn-p"></span>'
    +'<span class="nu-rb"><i id="nu-cn-bar"></i></span></div>'
    +'<div class="nu-row fn"><span class="nu-rl"><i class="fas fa-globe"></i>国外</span>'
    +'<b class="nu-rv" id="nu-fn">--</b><span class="nu-rp" id="nu-fn-p"></span>'
    +'<span class="nu-rb"><i id="nu-fn-bar"></i></span></div>'
-   +'<div class="nu-kv"><span>今日</span><b id="nu-today">--</b></div>'
-   +'<div class="nu-kv"><span>下行 / 上行</span><b id="nu-io">--</b></div>'
+   +'<div class="nu-pkv">'
+   +'<div class="nu-pc"><span>今日</span><b id="nu-today">--</b></div>'
+   +'<div class="nu-pc"><span>下行</span><b id="nu-p-dn">--</b></div>'
+   +'<div class="nu-pc"><span>上行</span><b id="nu-p-up">--</b></div>'
+   +'</div>'
    +'<div class="nu-acts">'
    +'<button type="button" class="nu-btn" id="nu-setb"><i class="fas fa-sliders-h"></i>设置上限</button>'
-   +'<button type="button" class="nu-btn danger" id="nu-rstb"><i class="fas fa-rotate-left"></i>清零</button>'
-   +'<span class="nu-note" id="nu-note"></span>'
+   +'<button type="button" class="nu-btn danger" id="nu-rstb">'+RST_LBL+'</button>'
    +'</div>'
+   +'<div class="nu-note" id="nu-note"></div>'
    +'<div class="nu-form" id="nu-form">'
    +'<div class="nu-fr">套餐总量 <input type="number" id="nu-gb" min="0" max="102400" step="0.1"> GB</div>'
    +'<div class="nu-fr">计费起始日 每月 <input type="number" id="nu-cd" min="1" max="28" step="1"> 日</div>'
@@ -5954,8 +5994,12 @@ window.EG={state:function(){return {open:isOpen,req:!!cur,pts:CH.pts.length,tm:!
    +'<div class="nu-fr"><button type="button" class="nu-btn" id="nu-save">保存</button>'
    +'<button type="button" class="nu-btn" id="nu-cancel">取消</button></div>'
    +'</div>'
+   +'<div class="nu-pfoot">口径：本计费周期内 wwan0 上下行合计，国内 / 国外按目标 IP 归属地分流统计；每 5 分钟采样一次。</div>'
    +'</div>';
+  root.appendChild(d);
 
+  el('nu-x').onclick=closePop;
+  d.onclick=function(e){if(e.target===d)closePop();};
   el('nu-setb').onclick=function(){
    var f=el('nu-form');
    f.classList.toggle('on');
@@ -5970,6 +6014,35 @@ window.EG={state:function(){return {open:isOpen,req:!!cur,pts:CH.pts.length,tm:!
   el('nu-rstb').onclick=reset;
  }
 
+ function openPop(){
+  if(isOpen)return;
+  var m=el('nu-mask');
+  if(!m)return;
+  lastFocus=document.activeElement;
+  m.classList.add('on');
+  isOpen=true;
+  fetchData();
+  var x=el('nu-x');
+  if(x)setTimeout(function(){try{x.focus();}catch(e){}},30);
+ }
+
+ function closePop(){
+  if(!isOpen)return;
+  var m=el('nu-mask');
+  if(m)m.classList.remove('on');
+  isOpen=false;
+  /* 没确认完的清零要撤回，否则下次打开直接就是"确认清零"状态，容易误点 */
+  if(armed){
+   clearTimeout(armed);armed=0;
+   var b=el('nu-rstb');
+   if(b)b.innerHTML=RST_LBL;
+  }
+  var f=el('nu-form');
+  if(f)f.classList.remove('on');
+  note('');
+  if(lastFocus&&lastFocus.focus){try{lastFocus.focus();}catch(e){}}
+ }
+
  function note(msg,cls){
   var n=el('nu-note');
   if(!n)return;
@@ -5979,56 +6052,62 @@ window.EG={state:function(){return {open:isOpen,req:!!cur,pts:CH.pts.length,tm:!
 
  function paint(){
   if(!data)return;
-  var cur=data.cur||{}, du=data.duse||{};
+  var cur=data.cur||{},du=data.duse||{};
   var used=+data.used||0;
   var lim=+data.limit_bytes||0;
   var cn=(+cur.cn_rx||0)+(+cur.cn_tx||0);
   var fn=(+cur.fn_rx||0)+(+cur.fn_tx||0);
   var uni=cn+fn;
+  var p=lim>0?Math.min(100,Math.max(0,+data.pct||0)):0;
 
-  el('nu-used').innerHTML=esc(fmt(used));
-  el('nu-remain').innerHTML=(lim>0)?('剩余<b>'+esc(fmt(data.remain))+'</b>'):'';
+  /* 卡面 */
+  set('nu-used',fmt(used));
+  setHTML('nu-remain',lim>0?('剩余<b>'+esc(fmt(data.remain))+'</b>'):'未设上限');
+  set('nu-dn',fmt(cur.rx));
+  set('nu-up',fmt(cur.tx));
+  set('nu-pct',lim>0?('已用 '+p.toFixed(1)+'%'):'本月累计');
 
-  var bar=el('nu-bar');
-  if(lim>0){
-   var p=Math.min(100,Math.max(0,+data.pct||0));
-   bar.style.width=p+'%';
-   bar.className=p>=90?'hot':(p>=70?'warn':'');
-   el('nu-pct').textContent='已用 '+p.toFixed(1)+'%';
-   el('nu-limit').textContent='套餐 '+fmt(lim);
-  }else{
-   bar.style.width='0';
-   bar.className='';
-   el('nu-pct').textContent='本月累计';
-   el('nu-limit').textContent='未设上限';
-  }
+  /* 浮窗顶部 */
+  set('nu-p-used',fmt(used));
+  setHTML('nu-p-remain',lim>0?('剩余<b>'+esc(fmt(data.remain))+'</b>'):'未设上限');
+  set('nu-p-pct',lim>0?('已用 '+p.toFixed(1)+'%'):'本月累计');
+  set('nu-p-limit',lim>0?('套餐 '+fmt(lim)):'未设上限');
+
+  ['nu-bar','nu-p-bar'].forEach(function(id){
+   var b=el(id);
+   if(!b)return;
+   b.style.width=(lim>0?p:0)+'%';
+   b.className=lim>0?(p>=90?'hot':(p>=70?'warn':'')):'';
+  });
 
   if(data.acct===false){
-   el('nu-cn').textContent='--';
-   el('nu-fn').textContent='--';
-   el('nu-cn-p').textContent='';
-   el('nu-fn-p').textContent='';
-   el('nu-cn-bar').style.width='0';
-   el('nu-fn-bar').style.width='0';
+   set('nu-cn','--');set('nu-fn','--');
+   set('nu-cn-p','');set('nu-fn-p','');
+   var cb0=el('nu-cn-bar'),fb0=el('nu-fn-bar');
+   if(cb0)cb0.style.width='0';
+   if(fb0)fb0.style.width='0';
    note('国内/国外统计暂不可用','bad');
   }else{
-   el('nu-cn').textContent=fmt(cn);
-   el('nu-fn').textContent=fmt(fn);
-   var cp=uni>0?cn*100/uni:0, fp=uni>0?fn*100/uni:0;
-   el('nu-cn-p').textContent=uni>0?(cp.toFixed(cp>=10?0:1)+'%'):'';
-   el('nu-fn-p').textContent=uni>0?(fp.toFixed(fp>=10?0:1)+'%'):'';
-   el('nu-cn-bar').style.width=(uni>0?cp:0)+'%';
-   el('nu-fn-bar').style.width=(uni>0?fp:0)+'%';
+   set('nu-cn',fmt(cn));
+   set('nu-fn',fmt(fn));
+   var cp=uni>0?cn*100/uni:0,fp=uni>0?fn*100/uni:0;
+   set('nu-cn-p',uni>0?(cp.toFixed(cp>=10?0:1)+'%'):'');
+   set('nu-fn-p',uni>0?(fp.toFixed(fp>=10?0:1)+'%'):'');
+   var cb=el('nu-cn-bar'),fb=el('nu-fn-bar');
+   if(cb)cb.style.width=(uni>0?cp:0)+'%';
+   if(fb)fb.style.width=(uni>0?fp:0)+'%';
+   /* 只撤掉"统计暂不可用"那条，别把"已保存 / 已清零"的提示顺手清了 */
+   var n=el('nu-note');
+   if(n&&n.textContent.indexOf('暂不可用')>=0)note('');
   }
 
-  el('nu-today').textContent=fmt((+du.rx||0)+(+du.tx||0));
-  el('nu-io').textContent=fmt(cur.rx)+' / '+fmt(cur.tx);
+  set('nu-today',fmt((+du.rx||0)+(+du.tx||0)));
+  set('nu-p-dn',fmt(cur.rx));
+  set('nu-p-up',fmt(cur.tx));
 
-  var cyc=el('nu-cyc');
-  if(data.period){
-   var m=String(data.period).replace(/^\d{4}-/,'').replace('-','/');
-   cyc.textContent=m+' 起';
-  }else cyc.textContent='';
+  var cyc=data.period?(String(data.period).replace(/^\d{4}-/,'').replace('-','/')+' 起'):'';
+  set('nu-cyc',cyc);
+  set('nu-p-cyc',cyc);
  }
 
  function fetchData(cb){
@@ -6040,7 +6119,7 @@ window.EG={state:function(){return {open:isOpen,req:!!cur,pts:CH.pts.length,tm:!
     try{data=JSON.parse(x.responseText);}catch(e){data=null;}
     if(data&&data.ok){paint();if(cb)cb(true);return;}
    }
-   if(!data)el('nu-pct').textContent='读取失败';
+   if(!data)set('nu-pct','读取失败');
    if(cb)cb(false);
   };
   x.ontimeout=x.onerror=function(){if(cb)cb(false);};
@@ -6078,7 +6157,10 @@ window.EG={state:function(){return {open:isOpen,req:!!cur,pts:CH.pts.length,tm:!
     el('nu-form').classList.remove('on');
     note('已保存','ok');
     fetchData();
-    setTimeout(function(){var n=el('nu-note');if(n&&n.className.indexOf('ok')>=0)note('');},4000);
+    setTimeout(function(){
+     var n=el('nu-note');
+     if(n&&n.className.indexOf('ok')>=0)note('');
+    },4000);
    }else note((r&&r.error)||('保存失败'+(st?('（'+st+'）'):'')),'bad');
   });
  }
@@ -6092,24 +6174,29 @@ window.EG={state:function(){return {open:isOpen,req:!!cur,pts:CH.pts.length,tm:!
    b.disabled=true;
    post(U_RST,{},function(r,st){
     b.disabled=false;
-    b.innerHTML='<i class="fas fa-rotate-left"></i>清零';
+    b.innerHTML=RST_LBL;
     if(r&&r.ok){note('已清零','ok');fetchData();}
     else note((r&&r.error)||('清零失败'+(st?('（'+st+'）'):'')),'bad');
    });
    return;
   }
-  b.innerHTML='<i class="fas fa-triangle-exclamation"></i>确认清零';
+  b.innerHTML=CFM_LBL;
   note('清零后本月/今日从 0 重新累计，套餐上限保留','');
   armed=setTimeout(function(){
    armed=0;
-   b.innerHTML='<i class="fas fa-rotate-left"></i>清零';
+   b.innerHTML=RST_LBL;
    note('');
   },4000);
  }
 
  skeleton();
+ buildPop();
  fetchData(function(ok){
   if(!ok&&!data)note('统计服务未就绪，稍后自动重试','bad');
+ });
+
+ document.addEventListener('keydown',function(e){
+  if(e.key==='Escape'&&isOpen)closePop();
  });
 
  setInterval(function(){
