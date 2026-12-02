@@ -74,41 +74,75 @@ function running() {
 	return (+n || 0) > 0;
 }
 
-/* 从 config.yaml 抽订阅源。只认 proxy-providers 段下两空格缩进的名字，
- * 和它下面四空格缩进的 url / interval —— 这是我们自己写的配置格式，
- * 不追求解析任意 YAML。顶层 proxy-groups 也是两空格缩进，靠 "有 url"
- * 这个判据排除。 */
-function sources() {
-	let txt = readfile(CONF);
-	if (txt == null) return [];
+/* 跑一段 shell 并取回 stdout。给 uci 查询和连通性测试用。
+ * 注意：ucode 不提升函数声明，本函数被 uci_sources() 等调用，
+ * 必须定义在调用者之前。 */
+function sh(cmd) {
+	let p = popen(cmd, 'r');
+	let out = p ? (p.read('all') ?? '') : '';
+	if (p) p.close();
+	return out;
+}
 
-	let out = [], cur = null;
-	let lines = split(txt, '\n');
+/* 从 uci 读订阅源列表。读 uci 而不是解析 config.yaml：禁用的源不会
+ * 出现在生成的 YAML 里，但用户在界面上要能看到它、能重新启用。 */
+function uci_sources() {
+	/* 脚本输出每行 sec|name|url|interval|enabled，避免在 ucode 里拼
+	 * 复杂 sed。段名只可能是 ASCII（生成规则保证），name/url 原样带出。
+	 * ucode 不支持数组 .join()，用显式循环拼字符串。 */
+	let parts = [
+		'for s in $(uci -q show mihomo 2>/dev/null | sed -n "s/^mihomo\\.\\([^.=]*\\)=source$/\\1/p"); do',
+		'  n=$(uci -q get mihomo.$s.name)',
+		'  u=$(uci -q get mihomo.$s.url)',
+		'  i=$(uci -q get mihomo.$s.interval)',
+		'  e=$(uci -q get mihomo.$s.enabled)',
+		'  [ -n "$n" ] || n=$s',
+		'  [ -n "$u" ] || u=""',
+		'  [ -n "$i" ] || i=43200',
+		'  [ -n "$e" ] || e=0',
+		'  echo "$s|$n|$u|$i|$e"',
+		'done'
+	];
+	let script = '';
+	for (let k = 0; k < length(parts); k++) script += parts[k] + '\n';
 
-	for (let i = 0; i < length(lines); i++) {
-		let l = lines[i];
+	writefile('/tmp/.udx-proxy-src.sh', script);
+	let raw = sh('/bin/sh /tmp/.udx-proxy-src.sh 2>/dev/null');
 
-		let m = match(l, /^ {2}([A-Za-z0-9_-]+):[ \t]*$/);
-		if (m) {
-			cur = { name: m[1], url: null, interval: null };
-			push(out, cur);
-			continue;
-		}
-
-		if (cur == null) continue;
-
-		let u = match(l, /^ {4}url:[ \t]*(\S+)/);
-		if (u) { cur.url = u[1]; continue; }
-
-		let it = match(l, /^ {4}interval:[ \t]*(\d+)/);
-		if (it != null) cur.interval = +it[1];
+	let out = [];
+	for (let line in split(trim(raw), '\n')) {
+		let p = split(line, '|');
+		if (length(p) < 5) continue;
+		push(out, {
+			sec: p[0],
+			name: p[1],
+			url: p[2],
+			interval: +(p[3] ?? 43200),
+			enabled: p[4] == '1'
+		});
 	}
+	return out;
+}
 
-	let res = [];
-	for (let i = 0; i < length(out); i++)
-		if (out[i].url != null) push(res, out[i]);
+/* 写 uci 之后重建配置并让内核热加载，不重启进程、不断节点切换。
+ * mihomo 的 PUT /configs 接受 {"path": "..."} 热重载。 */
+function rebuild() {
+	let out = sh("/usr/libexec/mihomo-gen && " +
+		"curl -s -m 10 -X PUT -H 'Content-Type: application/json' " +
+		"-d '{\"path\":\"/etc/mihomo/config.yaml\"}' " +
+		"http://127.0.0.1:9090/configs 2>&1");
+	return trim(out);
+}
 
-	return res;
+/* 名称校验：ucode 不支持正则字面量，用 match() 实现。
+ * 只允许 ASCII 字母数字下划线连字符，长度 1-32，防止 uci 段名注入。 */
+function validName(name) {
+	return match(name, /^[A-Za-z0-9_-]{1,32}$/) != null;
+}
+
+/* URL 校验：必须以 http:// 或 https:// 开头，后面非空白。 */
+function validUrl(url) {
+	return match(url, /^https?:\/\/\S+$/) != null;
 }
 
 /* 内部组名，不是订阅，报出来会让「拉取结果」看着很乱 */
@@ -191,14 +225,6 @@ function all_nodes(pd) {
 	});
 }
 
-/* 跑一段 shell 并取回 stdout。给连通性测试用。 */
-function sh(cmd) {
-	let p = popen(cmd, 'r');
-	let out = p ? (p.read('all') ?? '') : '';
-	if (p) p.close();
-	return out;
-}
-
 /* ---------- 方法 ---------- */
 
 const methods = {
@@ -212,7 +238,7 @@ const methods = {
 				enabled: enabled(),
 				version: null,
 				providers: [],
-				sources: sources(),
+				sources: uci_sources(),
 				now: null,
 				nodes: [],
 				alive: 0,
@@ -275,6 +301,105 @@ const methods = {
 
 			let r = api(path, 'PUT');
 			return { ok: r.ok, error: r.ok ? null : r.error, provider: (name != '' ? name : 'all') };
+		}
+	},
+
+	/* 添加订阅源：写 uci → 重建配置 → 内核热加载。
+	 * sec 段名只接受 ASCII 字母数字下划线连字符，校验通过后可直接拼接，
+	 * 不存在注入风险。url 用双引号包裹传入 shell。 */
+	add: {
+		args: { name: '', url: '', interval: '43200', enabled: '1' },
+		call: function(req) {
+			let name = trim(req.args.name ?? '');
+			let url = trim(req.args.url ?? '');
+			let iv = trim(req.args.interval ?? '43200');
+			let en = (req.args.enabled ?? '1') == '0' ? '0' : '1';
+
+			if (name == '') return { ok: false, error: '订阅源名称不能为空' };
+			if (!validName(name))
+				return { ok: false, error: '名称只能包含字母、数字、下划线、连字符（32 字符内）' };
+			if (url == '') return { ok: false, error: '订阅 URL 不能为空' };
+			if (!validUrl(url))
+				return { ok: false, error: 'URL 必须以 http:// 或 https:// 开头' };
+
+			let ivN = +iv;
+			if (!(ivN > 0) || ivN > 604800) ivN = 43200;
+
+			/* 重名检查：段名已存在就报错，不静默覆盖 */
+			let chk = sh('uci -q get mihomo.' + name + '.url >/dev/null 2>&1; echo $?');
+			if (trim(chk) == '0') return { ok: false, error: '同名订阅源已存在：' + name };
+
+			/* name 已校验为安全 ASCII，url 用双引号包裹。
+			 * ucode 不支持数组 .join()，用循环拼脚本。 */
+			let bodyParts = [
+				'uci -q set mihomo.' + name + '=source',
+				'uci set mihomo.' + name + '.name=' + name,
+				'uci set mihomo.' + name + '.url="' + url + '"',
+				'uci set mihomo.' + name + '.interval=' + ivN,
+				'uci set mihomo.' + name + '.enabled=' + en,
+				'uci commit mihomo'
+			];
+			let body = '';
+			for (let k = 0; k < length(bodyParts); k++) body += bodyParts[k] + '\n';
+
+			writefile('/tmp/.udx-proxy-add.sh', body);
+			let r = sh('/bin/sh /tmp/.udx-proxy-add.sh 2>&1');
+			if (trim(r) != '') return { ok: false, error: r };
+
+			let msg = rebuild();
+			return { ok: true, name: name, rebuild: msg };
+		}
+	},
+
+	/* 删除订阅源 */
+	del: {
+		args: { name: '' },
+		call: function(req) {
+			let name = trim(req.args.name ?? '');
+			if (name == '') return { ok: false, error: '缺少订阅源名称' };
+			if (!validName(name))
+				return { ok: false, error: '名称只能包含字母、数字、下划线、连字符（32 字符内）' };
+
+			let bodyParts = [
+				'uci -q delete mihomo.' + name,
+				'uci commit mihomo'
+			];
+			let body = '';
+			for (let k = 0; k < length(bodyParts); k++) body += bodyParts[k] + '\n';
+
+			writefile('/tmp/.udx-proxy-del.sh', body);
+			let r = sh('/bin/sh /tmp/.udx-proxy-del.sh 2>&1');
+			if (trim(r) != '') return { ok: false, error: r };
+
+			let msg = rebuild();
+			return { ok: true, name: name, rebuild: msg };
+		}
+	},
+
+	/* 启用 / 禁用订阅源 */
+	toggle: {
+		args: { name: '', enabled: '1' },
+		call: function(req) {
+			let name = trim(req.args.name ?? '');
+			let en = (req.args.enabled ?? '1') == '0' ? '0' : '1';
+
+			if (name == '') return { ok: false, error: '缺少订阅源名称' };
+			if (!validName(name))
+				return { ok: false, error: '名称只能包含字母、数字、下划线、连字符（32 字符内）' };
+
+			let bodyParts = [
+				'uci set mihomo.' + name + '.enabled=' + en,
+				'uci commit mihomo'
+			];
+			let body = '';
+			for (let k = 0; k < length(bodyParts); k++) body += bodyParts[k] + '\n';
+
+			writefile('/tmp/.udx-proxy-toggle.sh', body);
+			let r = sh('/bin/sh /tmp/.udx-proxy-toggle.sh 2>&1');
+			if (trim(r) != '') return { ok: false, error: r };
+
+			let msg = rebuild();
+			return { ok: true, name: name, enabled: en == '1', rebuild: msg };
 		}
 	},
 

@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# mihomo 订阅源列表
+#
+# 为什么单独一个配置文件而不是写死在 config.yaml 里：
+# 用户要能自己加订阅。config.yaml 是 mihomo 的运行时配置，由
+# /usr/libexec/mihomo-gen 根据本文件生成 —— 用户只改这里，生成器负责
+# 把 sources 翻译成 proxy-providers，并重建 proxy-groups。
+#
+# 这样"加一个订阅"是纯粹的 uci 操作，不需要懂 YAML 缩进。
+
+config source 'ermao'
+	option name 'ermao'
+	option url 'https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/clash.yml'
+	option interval '43200'
+	option enabled '1'
+
+config source 'free18'
+	option name 'free18'
+	option url 'https://raw.githubusercontent.com/free18/v2ray/main/c.yaml'
+	option interval '43200'
+	option enabled '1'

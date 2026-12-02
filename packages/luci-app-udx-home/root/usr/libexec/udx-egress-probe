@@ -68,8 +68,17 @@ probe cf  'https://1.1.1.1/cdn-cgi/trace'           -A 'Mozilla/5.0' --connect-t
 # 前端按"代理优先、直连兜底"显示，并在标签里说明走的哪条路。
 PROXY=http://127.0.0.1:7890
 proxy_up() {
-	# 代理没在跑时，别让 curl 白等 4 秒超时
-	nc -z 127.0.0.1 7890 >/dev/null 2>&1
+	# 不能用 nc -z：本机 busybox 的 nc 是精简版（Usage: nc [IPADDR PORT]），
+	# 不认 -z，永远返回失败 —— 代理在跑也被判成没跑，三个墙外站点就一直红叉。
+	# 改用 curl 探端口：连得上就说明代理在听，顺便验证它真的能转发。
+	# --max-time 2，失败快点返回，不拖慢整个探测。
+	curl -s -o /dev/null --max-time 2 --proxy "$PROXY" \
+		'http://www.gstatic.com/generate_204' >/dev/null 2>&1 && return 0
+	# 代理在听但出不去（节点全挂）时，上面那条也会失败。
+	# 这种情况仍要按"代理在"处理 —— 至少要让用户看到代理尝试过并失败，
+	# 而不是连尝试都没做。用 /proc 判监听更宽容：
+	grep -q ':1ED2 ' /proc/net/tcp 2>/dev/null ||
+		grep -q ':1ED2 ' /proc/net/tcp6 2>/dev/null
 }
 if proxy_up; then
 	probe ytp  'https://www.youtube.com/'            -A 'Mozilla/5.0' -x "$PROXY" --connect-timeout 2 --max-time 4 &

@@ -122,7 +122,10 @@
      "select",
      "update",
      "healthcheck",
-     "service"
+     "service",
+     "add",
+     "del",
+     "toggle"
     ]
    },
    "uci": [

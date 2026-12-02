@@ -41,6 +41,17 @@ var logsRPC = rpc.declare({
 var testRPC = rpc.declare({
 	object: 'luci.udx.proxy', method: 'test', expect: { '': {} }, reject: true
 });
+var addRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'add',
+	params: [ 'name', 'url', 'interval', 'enabled' ], expect: { '': {} }, reject: true
+});
+var delRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'del', params: [ 'name' ], expect: { '': {} }, reject: true
+});
+var toggleRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'toggle',
+	params: [ 'name', 'enabled' ], expect: { '': {} }, reject: true
+});
 
 var POLL_MS = 15000;
 
@@ -114,6 +125,7 @@ return view.extend({
 		]);
 
 		/* ---------- 订阅卡片 ---------- */
+		this.nodeSources = E('div', { 'class': 'udx-proxy-sources' });
 		this.nodeProviders = E('div', { 'class': 'udx-proxy-providers' });
 
 		var btnUpdate = E('button', {
@@ -126,14 +138,20 @@ return view.extend({
 			'click': function () { self.doHealth(''); }
 		}, '全量测速');
 
+		var btnAdd = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function () { self.doAdd(); }
+		}, '添加订阅源');
+
 		this.nodeHealthHint = E('span', { 'class': 'udx-proxy-dim' }, '');
 
 		var providerCard = E('div', { 'class': 'udx-card' }, [
 			E('div', { 'class': 'udx-card-h' }, '订阅来源'),
 			E('div', { 'class': 'udx-frame udx-proxy-prov-wrap' }, [
+				this.nodeSources,
 				this.nodeProviders,
 				E('div', { 'class': 'udx-proxy-actions-row' }, [
-					btnUpdate, btnHealth, this.nodeHealthHint
+					btnUpdate, btnHealth, btnAdd, this.nodeHealthHint
 				])
 			])
 		]);
@@ -232,7 +250,14 @@ return view.extend({
 		this.nodeNow.textContent = this.st.now || '—';
 		this.nodeVer.textContent = this.st.version || '—';
 
-		/* 订阅卡片 */
+		/* 订阅卡片：上方是 uci 里的源列表（可增删启停），
+		 * 下方是内核实际拉取到的统计。两层分开，禁用的源在内核里
+		 * 不会出现，但界面上仍能看到它、能重新启用。 */
+		this.nodeSources.textContent = '';
+		var srcs = this.st.sources || [];
+		for (var s = 0; s < srcs.length; s++)
+			this.nodeSources.appendChild(this.sourceRow(srcs[s]));
+
 		this.nodeProviders.textContent = '';
 		var provs = this.st.providers || [];
 
@@ -245,6 +270,31 @@ return view.extend({
 		}
 
 		this.renderNodes();
+	},
+
+	/* uci 里的一个订阅源行：名称、URL、启用开关、删除 */
+	sourceRow: function (s) {
+		var self = this;
+
+		var btnToggle = E('button', {
+			'class': 'btn cbi-button cbi-button-neutral udx-proxy-mini',
+			'click': function () { self.doToggle(s.name, !s.enabled); }
+		}, s.enabled ? '禁用' : '启用');
+
+		var btnDel = E('button', {
+			'class': 'btn cbi-button cbi-button-remove udx-proxy-mini',
+			'click': function () { self.doDel(s.name); }
+		}, '删除');
+
+		return E('div', { 'class': 'udx-proxy-src' + (s.enabled ? '' : ' udx-proxy-src-off') }, [
+			E('div', { 'class': 'udx-proxy-src-top' }, [
+				E('span', { 'class': 'udx-proxy-src-name' }, s.name),
+				E('span', { 'class': 'udx-proxy-src-state ' + (s.enabled ? 'udx-lat-good' : 'udx-lat-none') },
+					s.enabled ? '已启用' : '已禁用')
+			]),
+			E('div', { 'class': 'udx-proxy-src-url', 'title': s.url }, s.url),
+			E('div', { 'class': 'udx-proxy-src-actions' }, [ btnToggle, btnDel ])
+		]);
 	},
 
 	providerRow: function (p) {
@@ -407,6 +457,138 @@ return view.extend({
 			self.busy = false;
 			self.nodeHealthHint.textContent = '';
 			ui.addNotification(null, E('p', {}, '测速启动失败：' + e), 'error');
+		});
+	},
+
+	/* 添加订阅源弹窗：名称、URL、更新间隔、启用 */
+	doAdd: function () {
+		var self = this;
+
+		this.inputSrcName = E('input', {
+			'class': 'cbi-input-text', 'placeholder': '字母数字下划线连字符'
+		});
+		this.inputSrcUrl = E('input', {
+			'class': 'cbi-input-text', 'placeholder': 'https://...clash.yml'
+		});
+		this.inputSrcIv = E('input', {
+			'class': 'cbi-input-text', 'type': 'number', 'value': '43200'
+		});
+
+		var btnOk = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function () { self.addSubmit(); }
+		}, '添加');
+
+		var btnCancel = E('button', {
+			'class': 'btn cbi-button',
+			'click': function () { ui.hideModal(); }
+		}, '取消');
+
+		ui.showModal(null, [
+			E('p', {}, '添加订阅源（Clash 格式 YAML 订阅地址）'),
+			E('div', { 'class': 'udx-form' }, [
+				E('label', {}, ['名称', this.inputSrcName]),
+				E('label', {}, ['订阅 URL', this.inputSrcUrl]),
+				E('label', {}, ['更新间隔（秒）', this.inputSrcIv])
+			]),
+			E('div', { 'class': 'cbi-modal-actions' }, [ btnOk, btnCancel ])
+		]);
+	},
+
+	addSubmit: function () {
+		var self = this;
+		var name = (this.inputSrcName.value || '').trim();
+		var url = (this.inputSrcUrl.value || '').trim();
+		var iv = (this.inputSrcIv.value || '').trim();
+
+		if (name == '') {
+			ui.addNotification(null, E('p', {}, '名称不能为空'), 'error');
+			return;
+		}
+		if (url == '') {
+			ui.addNotification(null, E('p', {}, '订阅 URL 不能为空'), 'error');
+			return;
+		}
+
+		this.busy = true;
+		ui.showModal(null, [ E('p', { 'class': 'spinning' }, '正在添加并重建配置') ]);
+
+		addRPC(name, url, iv, 1).then(function (r) {
+			ui.hideModal();
+			self.busy = false;
+			if (!r || !r.ok) {
+				ui.addNotification(null, E('p', {}, '添加失败：' + ((r && r.error) || '未知错误')), 'error');
+				return;
+			}
+			ui.addNotification(null, E('p', {}, '已添加订阅源 ' + name), 'info');
+			/* 重建 + 热加载要几秒，等一下再读状态 */
+			setTimeout(function () { self.refresh(); }, 5000);
+		}).catch(function (e) {
+			ui.hideModal();
+			self.busy = false;
+			ui.addNotification(null, E('p', {}, '添加失败：' + e), 'error');
+		});
+	},
+
+	doDel: function (name) {
+		var self = this;
+
+		ui.showModal(null, [
+			E('p', {}, '确定删除订阅源 ' + name + ' ？'),
+			E('div', { 'class': 'cbi-modal-actions' }, [
+				E('button', {
+					'class': 'btn cbi-button cbi-button-remove',
+					'click': function () { self.delSubmit(name); }
+				}, '删除'),
+				E('button', {
+					'class': 'btn cbi-button',
+					'click': function () { ui.hideModal(); }
+				}, '取消')
+			])
+		]);
+	},
+
+	delSubmit: function (name) {
+		var self = this;
+		this.busy = true;
+		ui.showModal(null, [ E('p', { 'class': 'spinning' }, '正在删除并重建配置') ]);
+
+		delRPC(name).then(function (r) {
+			ui.hideModal();
+			self.busy = false;
+			if (!r || !r.ok) {
+				ui.addNotification(null, E('p', {}, '删除失败：' + ((r && r.error) || '未知错误')), 'error');
+				return;
+			}
+			ui.addNotification(null, E('p', {}, '已删除订阅源 ' + name), 'info');
+			setTimeout(function () { self.refresh(); }, 5000);
+		}).catch(function (e) {
+			ui.hideModal();
+			self.busy = false;
+			ui.addNotification(null, E('p', {}, '删除失败：' + e), 'error');
+		});
+	},
+
+	doToggle: function (name, enable) {
+		var self = this;
+		this.busy = true;
+		ui.showModal(null, [ E('p', { 'class': 'spinning' },
+			(enable ? '正在启用 ' : '正在禁用 ') + name) ]);
+
+		toggleRPC(name, enable ? 1 : 0).then(function (r) {
+			ui.hideModal();
+			self.busy = false;
+			if (!r || !r.ok) {
+				ui.addNotification(null, E('p', {}, '操作失败：' + ((r && r.error) || '未知错误')), 'error');
+				return;
+			}
+			ui.addNotification(null, E('p', {},
+				(r.enabled ? '已启用 ' : '已禁用 ') + name), 'info');
+			setTimeout(function () { self.refresh(); }, 5000);
+		}).catch(function (e) {
+			ui.hideModal();
+			self.busy = false;
+			ui.addNotification(null, E('p', {}, '操作失败：' + e), 'error');
 		});
 	},
 
