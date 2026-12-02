@@ -1803,9 +1803,14 @@ s('f-model',model);s('f-host',d["主机名"]);
 /* s160: 固件版本后面带上当前 tag 及其日期（用户 2026-11-24 要求）。
    devinfo 多返回了 固件tag / 固件tag日期，构建戳原文放 title 里方便诊断。 */
 (function(){var f=document.getElementById('f-fw'),t=d["固件tag"],dt=d["固件tag日期"],stamp=d["固件构建戳"];
- if(f&&t){var base=String(d["固件版本"]||''),tail=t+(dt?' ('+dt+')':'');
-  if(f.textContent.indexOf(t)<0)f.textContent=base+(base?' · ':'')+tail;
-  if(stamp)f.title=String(stamp);}
+ if(!f)return;
+ /* 版本号必须独立显示，不能依赖 tag：热推送(hotpush)戳里没有 vYYYY.MM.DD，
+    此时控制器返回的 固件tag 就是 null。原先整个赋值包在 if(f&&t) 里，
+    tag 一缺就把版本号一起丢了，"关于本机"永远停在 --。 */
+ var base=String(d["固件版本"]||''),text=base;
+ if(t&&base.indexOf(t)<0)text=base+(base?' · ':'')+t+(dt?' ('+dt+')':'');
+ if(text)f.textContent=text;
+ if(stamp)f.title=String(stamp);
 })();
 s('f-kernel',d["内核版本"]);s('f-cpu',d["CPU型号"]);s('f-cores',d["CPU核心数"]?d["CPU核心数"]+' 核':'--');
 // WiFi - show hint if unknown

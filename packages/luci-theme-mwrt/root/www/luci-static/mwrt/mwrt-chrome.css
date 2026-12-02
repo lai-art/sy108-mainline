@@ -3952,3 +3952,29 @@ html[data-darkmode="true"] .bn-range::-webkit-slider-thumb{background:#0a0a0a;bo
   box-shadow: 0 0 0 1px rgba(59, 130, 246, .14) inset,
               0 0 20px rgba(59, 130, 246, .22);
 }
+
+/* ── F. 合并卡片（移动网络/SIM/高级 → 数据看板）────────────────
+ * 原 .udx-panel 的 body/foot 被搬进 .udx-card-b，去掉一层内边距，
+ * 否则卡片里会出现双重留白。作用域只限新卡片，不改全局 panel。 */
+.udx-feature-card {
+  scroll-margin-top: 72px;
+}
+.udx-feature-card > .udx-card-b > .udx-panel-b {
+  padding: 0;
+  min-width: 0;
+}
+.udx-feature-card > .udx-card-b > .udx-btnrow {
+  margin: 10px 0 0;
+  padding: 11px 0 0;
+}
+.udx-feature-card .udx-feature-hint {
+  margin: 0 0 8px;
+}
+.udx-feature-card .cbi-map,
+.udx-feature-card .cbi-section {
+  min-width: 0;
+}
+/* 独立「网络面板」页：iframe 铺满，沿用原 burnPanel 的内联尺寸 */
+.udx-network-panel .bn-embed {
+  width: 100%;
+}

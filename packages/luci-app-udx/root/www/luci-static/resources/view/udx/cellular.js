@@ -10,7 +10,7 @@ return view.extend({
         return Promise.resolve();
     },
     render : function() {
-        var target = L.url('admin/udx/network') + '?tab=radio';
+        var target = L.url('admin/udx/overview') + '?tab=radio';
         window.setTimeout(function() {
             window.location.replace(target);
         }, 0);
