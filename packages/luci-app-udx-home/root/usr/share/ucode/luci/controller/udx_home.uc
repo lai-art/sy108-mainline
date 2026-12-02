@@ -2401,6 +2401,113 @@ function lan_host_del() {
 	http.write_json({ ok: true, hosts: _lan_hosts(cursor()) });
 }
 
+/* ---------- 蜂窝流量记账 ----------
+ *
+ * 数据由 /usr/libexec/udx-netusage 每 5 分钟累计（见那里的注释）：
+ *   cur  = 本计费周期累计，rx/tx 是总量，cn-rx / fn-rx 这些是国家分项
+ *   duse = 今日累计（只有总量 —— 分项按天再存一份会把状态文件撑大一倍，
+ *          而"今天国内用了多少"不是常用问题，本月分项已经能回答）
+ *
+ * 这里的 netusage 只读不写；写的是 set/reset 两个动作。
+ * 前端每秒读一次会反复 stat 这两个小文件，开销可以忽略。
+ */
+const NU_DIR   = '/etc/udx-netusage';
+const NU_STATE = NU_DIR + '/state.json';
+const NU_CFG   = NU_DIR + '/config.json';
+
+function _nu_json(path) {
+	let raw = _rd(path);
+	if (!raw)
+		return {};
+	let v = null;
+	try { v = json(raw); } catch (e) { v = null; }
+	return (type(v) == 'object' && v != null) ? v : {};
+}
+
+function _nu_num(o, k) {
+	let v = (type(o) == 'object' && o != null) ? +o[k] : 0;
+	return (v == v && v > 0) ? v : 0;
+}
+
+function netusage() {
+	let st = _nu_json(NU_STATE);
+	let cf = _nu_json(NU_CFG);
+	let cur = (type(st.cur) == 'object' && st.cur != null) ? st.cur : {};
+	let duse = (type(st.duse) == 'object' && st.duse != null) ? st.duse : {};
+
+	let rx = _nu_num(cur, 'rx'), tx = _nu_num(cur, 'tx');
+	let cn_rx = _nu_num(cur, 'cn_rx'), cn_tx = _nu_num(cur, 'cn_tx');
+	let fn_rx = _nu_num(cur, 'fn_rx'), fn_tx = _nu_num(cur, 'fn_tx');
+
+	let limit_gb = _nu_num(cf, 'limit_gb');
+	let cycle_day = _nu_num(cf, 'cycle_day') || 1;
+
+	/* 上限按 GiB 算（1024³），和页面上其它容量显示口径一致 */
+	let limit_bytes = limit_gb * 1073741824;
+	let used = rx + tx;
+	let remain = (limit_bytes > 0) ? limit_bytes - used : 0;
+	if (remain < 0)
+		remain = 0;
+	let pctv = (limit_bytes > 0) ? int(used * 1000 / limit_bytes + 0.5) / 10 : 0;
+	if (pctv > 100)
+		pctv = 100;
+
+	http.prepare_content('application/json; charset=UTF-8');
+	http.write_json({
+		ok: true,
+		limit_gb: limit_gb,
+		limit_bytes: limit_bytes,
+		cycle_day: cycle_day,
+		period: st.period ?? '',
+		day: st.day ?? '',
+		/* acct=0：这一轮读不到 nft 表（表没建或被清），国内/国外分项不可信 */
+		acct: (st.acct == 1),
+		ts: _nu_num(st, 'tick'),
+		cur: { rx: rx, tx: tx, cn_rx: cn_rx, cn_tx: cn_tx, fn_rx: fn_rx, fn_tx: fn_tx },
+		duse: { rx: _nu_num(duse, 'rx'), tx: _nu_num(duse, 'tx') },
+		used: used,
+		remain: remain,
+		pct: pctv
+	});
+}
+
+function netusage_set() {
+	let gb = +trim(http.formvalue('limit_gb') ?? '0');
+	let cd = +trim(http.formvalue('cycle_day') ?? '1');
+
+	http.prepare_content('application/json; charset=UTF-8');
+
+	if (gb != gb || gb < 0) {
+		http.write_json({ ok: false, error: '流量上限必须是不小于 0 的数字' });
+		return;
+	}
+	/* 0 = 不设上限，只统计用量 */
+	if (gb > 102400) {
+		http.write_json({ ok: false, error: '流量上限过大（最多 102400 GB）' });
+		return;
+	}
+	if (cd != cd || cd < 1 || cd > 28)
+		cd = 1;
+
+	gb = int(gb * 10 + 0.5) / 10;
+
+	system('mkdir -p ' + NU_DIR + ' 2>/dev/null');
+	writefile(NU_CFG, sprintf('{"limit_gb":%.1f,"cycle_day":%d}\n', gb, int(cd)));
+	http.write_json({ ok: true, limit_gb: gb, cycle_day: int(cd) });
+}
+
+function netusage_reset() {
+	http.prepare_content('application/json; charset=UTF-8');
+	/* 清零要连 nft 计数器一起归零，所以必须走脚本，不能直接删 state.json：
+	   只删状态文件的话，下一轮 tick 会把"上次基准"当成 0 而重复计入。 */
+	let rc = system('/usr/libexec/udx-netusage reset 2>/dev/null');
+	if (rc != 0) {
+		http.write_json({ ok: false, error: '清零失败，请检查 /usr/libexec/udx-netusage' });
+		return;
+	}
+	http.write_json({ ok: true });
+}
+
 /* ---------- 导出 ---------- */
 /* 每个 key 对应 menu.d 里的一条 "type":"function" 路由。
  * 名称规则：路径 admin/x/y -> x_y（斜杠换下划线）。 */
@@ -2449,6 +2556,10 @@ return {
 	ota_progress: ota_progress,
 	ota_verify: ota_verify,
 	ota_install: ota_install,
+	/* 蜂窝流量统计：读取 / 设流量上限 / 清零 */
+	netusage: netusage,
+	netusage_set: netusage_set,
+	netusage_reset: netusage_reset,
 	redirect_wizard: redirect_wizard,
 	redirect_ota: redirect_ota,
 	network_mwrt_assurance_status: network_mwrt_assurance_status,

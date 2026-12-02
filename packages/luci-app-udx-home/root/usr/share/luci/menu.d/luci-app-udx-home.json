@@ -147,6 +147,27 @@
    "function": "ota_install"
   }
  },
+ "admin/fancontrol/netusage": {
+  "action": {
+   "type": "function",
+   "module": "luci.controller.udx_home",
+   "function": "netusage"
+  }
+ },
+ "admin/fancontrol/netusage_set": {
+  "action": {
+   "type": "function",
+   "module": "luci.controller.udx_home",
+   "function": "netusage_set"
+  }
+ },
+ "admin/fancontrol/netusage_reset": {
+  "action": {
+   "type": "function",
+   "module": "luci.controller.udx_home",
+   "function": "netusage_reset"
+  }
+ },
  "admin/modem/audio_state": {
   "action": {
    "type": "function",
