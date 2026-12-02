@@ -1,14 +1,44 @@
 # SPDX-License-Identifier: GPL-2.0-only
 #
-# mihomo 订阅源列表
+# mihomo 配置（唯一数据源）
 #
-# 为什么单独一个配置文件而不是写死在 config.yaml 里：
-# 用户要能自己加订阅。config.yaml 是 mihomo 的运行时配置，由
-# /usr/libexec/mihomo-gen 根据本文件生成 —— 用户只改这里，生成器负责
-# 把 sources 翻译成 proxy-providers，并重建 proxy-groups。
-#
-# 这样"加一个订阅"是纯粹的 uci 操作，不需要懂 YAML 缩进。
+# /usr/libexec/mihomo-gen 根据本文件生成 /etc/mihomo/config.yaml。
+# 界面上「代理」页的每个操作最终都是改这里 + 重新生成，所以
+# config.yaml 是产物，不要手改（改了也会被下一次操作覆盖）。
 
+# ---------- 全局 ----------
+config settings 'settings'
+	# rule=按下面规则分流（默认，国内直连、国外走代理）
+	# global=全部走代理  direct=全部直连
+	option mode 'rule'
+	option log_level 'warning'
+	# 混合端口（HTTP + SOCKS5），电脑手动设代理时用这个
+	option mixed_port '7890'
+	# 透明代理端口，0 表示关闭透明代理（关掉后电脑必须手动设代理）
+	option redir_port '7892'
+	option allow_lan '1'
+	option ipv6 '1'
+
+# ---------- DNS ----------
+config dns 'dns'
+	option enable '1'
+	# normal=正常解析（默认，行为和以前一致）
+	# fake-ip=返回 198.18.x.x 假地址，靠 sniffer 还原域名，能绕 DNS 污染
+	option enhanced_mode 'normal'
+	# 国内 DoH/DoT 也行，空格分隔。默认阿里 + 腾讯
+	option nameserver '223.5.5.5 119.29.29.29'
+	# 国外域名用这些解析（被污染时才启用）。**出厂留空**：
+	#   1.1.1.1 / dns.google 在国内直连不通，而 mihomo 的 DNS 出站默认不走代理，
+	#   配了反而会让解析结果变成空（"couldn't find ip"），全站打不开。
+	# 需要时自己填一个能通的 DoH（例如国内可用的 DoH 服务），或者直接用 fake-ip。
+	option fallback ''
+	option default_nameserver '223.5.5.5'
+	option ipv6 '0'
+	# 1=把 dnsmasq 的上游指向 mihomo（127.0.0.1:1053），局域网设备才会
+	# 真正用到这里的 DNS 策略。0=不接管，保持系统原有 DNS。
+	option redirect '0'
+
+# ---------- 订阅源 ----------
 config source 'ermao'
 	option name 'ermao'
 	option url 'https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/clash.yml'
@@ -20,3 +50,12 @@ config source 'free18'
 	option url 'https://raw.githubusercontent.com/free18/v2ray/main/c.yaml'
 	option interval '43200'
 	option enabled '1'
+
+# ---------- 自定义分流 ----------
+# 界面「分流规则」里加进来的条目。示例（默认注释掉）：
+#
+# config rule 'r_openai'
+# 	option type 'DOMAIN-SUFFIX'
+# 	option value 'openai.com'
+# 	option target 'PROXY'
+# 	option enabled '1'

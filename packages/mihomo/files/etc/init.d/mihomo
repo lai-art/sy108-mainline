@@ -27,7 +27,14 @@ CONF=$CONF_DIR/config.yaml
 #   的端口 —— 内核缺失/启动失败时全屋断网，这个坑不能留。
 # stop 时一并删掉，用户手动停服务就能回到"直连"。
 TPROXY_CHAIN=mihomo_tproxy
-REDIR_PORT=7892
+
+# 端口以 uci 为准（界面可改），config.yaml 由 mihomo-gen 按同一个值生成。
+redir_port() {
+	local p
+	p=$(uci -q get mihomo.@settings[0].redir_port 2>/dev/null)
+	[ -n "$p" ] || p=7892
+	echo "$p"
+}
 
 lan_dev() {
 	local d
@@ -39,6 +46,9 @@ lan_dev() {
 
 tproxy_add() {
 	command -v nft >/dev/null 2>&1 || return 0
+	local rp
+	rp=$(redir_port)
+	[ "$rp" = "0" ] && return 0
 	# 守卫：配置里没有 redir-port 就绝不挂规则。
 	# config.yaml 是 conffiles，老设备升级上来还是旧文件；如果这时候把 LAN 的
 	# TCP 全指向一个没人监听的端口，等于让整片网断掉。宁可退回"要手动设代理"。
@@ -66,8 +76,8 @@ tproxy_add() {
 	nft add rule inet fw4 "$TPROXY_CHAIN" iifname "$dev" ip6 daddr \
 		'{ fe80::/10, fc00::/7, ::1/128, ff00::/8 }' return 2>/dev/null
 	nft add rule inet fw4 "$TPROXY_CHAIN" iifname "$dev" meta l4proto tcp \
-		redirect to :$REDIR_PORT 2>/dev/null
-	logger -t mihomo "透明代理已启用：$dev → :$REDIR_PORT"
+		redirect to :$rp 2>/dev/null
+	logger -t mihomo "透明代理已启用：$dev → :$rp"
 }
 
 tproxy_del() {
@@ -165,6 +175,106 @@ ensure_split_rules() {
 	rm -f "$CONF.migrate.bak"
 }
 
+# ---------- DNS 接管（dnsmasq → mihomo） ----------
+# mihomo 的 dns 段监听 1053，而 LAN 客户端问的是 dnsmasq 的 53。不把 dnsmasq
+# 的上游指过去，fake-ip / DoH 这些配置等于白配。
+#
+# 顺序上有硬要求：必须等 1053 真的在监听才切。反过来（先切再起）等于把全屋
+# DNS 指向一个空端口，比不防污染严重得多 —— 直接断网，连管理页都打不开。
+# 所以 apply 前探端口，探不到就保持原样。
+DNS_UPSTREAM=127.0.0.1#1053
+DNS_MARK=$CONF_DIR/.dns-redirect
+DNS_WAIT=/tmp/.mihomo-dns-wait
+
+dns_should_takeover() {
+	local en rd md
+	en=$(uci -q get mihomo.@dns[0].enable 2>/dev/null); [ -n "$en" ] || en=1
+	rd=$(uci -q get mihomo.@dns[0].redirect 2>/dev/null); [ -n "$rd" ] || rd=0
+	md=$(uci -q get mihomo.@dns[0].enhanced_mode 2>/dev/null); [ -n "$md" ] || md=normal
+	[ "$en" = "1" ] || return 1
+	# fake-ip 本质上要求接管：客户端拿到 198.18.x.x，连接必须进 mihomo 才有意义
+	[ "$rd" = "1" ] && return 0
+	[ "$md" = "fake-ip" ] && return 0
+	return 1
+}
+
+# 1053 = 0x041D，state 0A = LISTEN。用 /proc/net/tcp 而不是 netstat：
+# OpenWrt 的 busybox 不一定带 netstat，/proc 一定有。
+#
+# 上限 30 秒是实测出来的：这台设备要从 399 个节点的订阅里初始化 provider，
+# 进程启动到 DNS 端口真正 listen 要 12 秒左右。原先写 12 秒，探活刚好在
+# 内核完成初始化的前一秒超时，日志是"未在 1053 监听，暂不接管"——
+# 看起来像没配好，其实是等太短。默认不接管的情况下这段完全不执行。
+dns_port_ready() {
+	local i=0
+	while [ $i -lt 40 ]; do
+		awk 'NR>1 && $2 ~ /:041D$/ && $4=="0A" {f=1} END{exit !f}' \
+			/proc/net/tcp 2>/dev/null && return 0
+		sleep 1
+		i=$((i+1))
+	done
+	return 1
+}
+
+# 真正执行接管。只做"改配置 + reload dnsmasq"，调用前必须已确认端口就绪。
+dns_do_takeover() {
+	local cur
+	cur=$(uci -q get dhcp.@dnsmasq[0].server 2>/dev/null)
+	case " $cur " in *" $DNS_UPSTREAM "*) return 0 ;; esac
+
+	# 记下 noresolv 原值：接管期间要设成 1，否则 dnsmasq 会同时问运营商 DNS，
+	# 被污染的应答往往先到，等于白防。撤销时按原样还回去。
+	[ -f "$DNS_MARK" ] || {
+		local o
+		o=$(uci -q get dhcp.@dnsmasq[0].noresolv 2>/dev/null)
+		echo "${o:-unset}" > "$DNS_MARK"
+	}
+	uci -q set dhcp.@dnsmasq[0].noresolv='1'
+	uci -q add_list dhcp.@dnsmasq[0].server="$DNS_UPSTREAM"
+	uci -q commit dhcp
+	/etc/init.d/dnsmasq reload >/dev/null 2>&1
+	logger -t mihomo "DNS 已接管：dnsmasq → $DNS_UPSTREAM"
+}
+
+# 入口：需要接管就在后台等端口，不需要就立刻撤销。
+#
+# 为什么必须异步：这里原本是同步等端口，实测发现 procd 从 start_service 返回
+# 到真正 exec 新进程要 30 秒（旧进程 shutdown + respawn 退避），前台等多久都
+# 没用，还会把 rc 卡住。改成后台等，rc 立刻返回。
+#
+# /tmp 下的标记文件防重复：连续 restart 时只留一个等待者。
+dns_takeover() {
+	dns_should_takeover || { dns_restore; return 0; }
+
+	[ -f "$DNS_WAIT" ] && return 0
+	: > "$DNS_WAIT"
+
+	(
+		if dns_port_ready; then
+			dns_do_takeover
+		else
+			logger -t mihomo "mihomo 的 DNS 40 秒内未监听 1053，本次未接管 dnsmasq（不影响上网）"
+		fi
+		rm -f "$DNS_WAIT"
+	) </dev/null >/dev/null 2>&1 &
+}
+
+dns_restore() {
+	[ -f "$DNS_MARK" ] || return 0
+	local o
+	o=$(cat "$DNS_MARK" 2>/dev/null)
+	uci -q del_list dhcp.@dnsmasq[0].server="$DNS_UPSTREAM"
+	if [ -z "$o" ] || [ "$o" = "unset" ]; then
+		uci -q delete dhcp.@dnsmasq[0].noresolv
+	else
+		uci -q set dhcp.@dnsmasq[0].noresolv="$o"
+	fi
+	uci -q commit dhcp
+	rm -f "$DNS_MARK"
+	/etc/init.d/dnsmasq reload >/dev/null 2>&1
+	logger -t mihomo "DNS 接管已撤销，dnsmasq 回到原有上游"
+}
+
 start_service() {
 	# 选运行文件：热更新版优先（/tmp），否则用固件内置的 /usr/bin/mihomo。
 	# 内置之后这里不再需要"开机解压 55MB 到 tmpfs"——那一步白占 56MB 内存。
@@ -186,13 +296,23 @@ start_service() {
 		logger -t mihomo "binary missing: $PROG（可执行 /usr/libexec/mihomo-fetch 获取）"
 		return 1
 	}
+
+	# 配置以 uci 为唯一数据源，每次启动重建一份：这样界面上改的设置（模式、
+	# DNS、自定义分流、端口）一定生效，不会出现"改了没反应、要手动删配置"。
+	# gen 内部先写 .new 再 `mihomo -t` 校验，失败不落盘，所以这里失败可以直接
+	# 沿用旧文件；ensure_* 是老配置的一次性迁移，只在 gen 失败时兜底。
+	if /usr/libexec/mihomo-gen >/tmp/mihomo-gen.log 2>&1; then
+		rm -f "$CONF_DIR"/config.yaml.opts.bak "$CONF_DIR"/config.yaml.migrate.bak
+	else
+		logger -t mihomo "配置生成失败，沿用现有 config.yaml：$(tail -n 1 /tmp/mihomo-gen.log 2>/dev/null)"
+		ensure_proxy_opts
+		ensure_split_rules
+	fi
+
 	[ -f "$CONF" ] || {
-		logger -t mihomo "config missing: $CONF"
+		logger -t mihomo "config missing: $CONF（先在界面「代理」页添加订阅源）"
 		return 1
 	}
-
-	ensure_proxy_opts
-	ensure_split_rules
 
 	procd_open_instance
 	# Go 运行时的两道闸（203MB 内存的设备，实测不加时 RSS 60MB ≈ 全机 29%）：
@@ -212,13 +332,22 @@ start_service() {
 	# 内核确认能起来之后再挂透明代理规则，避免把 LAN 打到空端口。
 	# procd 起进程是异步的，这里只保证"二进制和配置都过了检查"。
 	tproxy_add
+
+	# DNS 接管放最后：进程已交给 procd，靠端口探活判断是否真的起来了。
+	dns_takeover
 }
 
 stop_service() {
 	# 先撤规则再停内核：反过来的话，规则还在、代理已经没了，LAN 会断网。
 	tproxy_del
+	# DNS 同理：mihomo 一停，1053 就没人应答，dnsmasq 还指着它就是全屋断 DNS。
+	dns_restore
 }
 
 service_triggers() {
 	procd_add_reload_trigger "mihomo"
 }
+
+# 不定义 reload_service：rc.common 的 reload 会走 start，而 procd 的 start
+# 在进程已运行时只是"重新检查"，配置不会真的重载 —— 踩过一次，界面显示
+# 保存成功、内核其实还是老配置。需要重启就直接用 restart。
