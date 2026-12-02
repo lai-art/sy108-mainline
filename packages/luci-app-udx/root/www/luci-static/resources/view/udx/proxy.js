@@ -53,7 +53,47 @@ var toggleRPC = rpc.declare({
 	params: [ 'name', 'enabled' ], expect: { '': {} }, reject: true
 });
 
+/* ---------- 增强功能：状态 / 模式 / 分流规则 / DNS ---------- */
+var statRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'stat', expect: { '': {} }, reject: true
+});
+var modeRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'mode', params: [ 'mode' ], expect: { '': {} }, reject: true
+});
+var settingsRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'settings', expect: { '': {} }, reject: true
+});
+var settingsSetRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'settings_set',
+	params: [ 'mode', 'redir_port', 'dns_enable', 'dns_mode',
+		'dns_nameserver', 'dns_fallback', 'dns_redirect' ],
+	expect: { '': {} }, reject: true
+});
+var rulesRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'rules', expect: { '': {} }, reject: true
+});
+var ruleAddRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'rule_add',
+	params: [ 'type', 'value', 'target' ], expect: { '': {} }, reject: true
+});
+var ruleDelRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'rule_del', params: [ 'id' ], expect: { '': {} }, reject: true
+});
+var ruleToggleRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'rule_toggle',
+	params: [ 'id', 'enabled' ], expect: { '': {} }, reject: true
+});
+var ruleImportRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'rule_import', params: [ 'text' ], expect: { '': {} }, reject: true
+});
+var ruleExportRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'rule_export', expect: { '': {} }, reject: true
+});
+
 var POLL_MS = 15000;
+/* 实时速率的刷新节拍。/connections 要带上全部连接详情（几十 KB），
+ * 4 秒一次在 203MB 的机器上是能接受的折中；再快就该上游削减开销了。 */
+var STAT_MS = 4000;
 
 /* 延迟分档上色：绿 < 400ms，黄 < 900ms，其余红。
  * 阈值按 4G 链路定 —— 有线宽带的"慢"在 4G 上已经算快了。 */
@@ -72,14 +112,36 @@ function fmtTime(t) {
 	return m[2] + '-' + m[3] + ' ' + m[4] + ':' + m[5];
 }
 
+/* 字节速率。4G 链路上大部分时间在 KB/s 量级，MB/s 给两位小数才看得出变化。 */
+function fmtRate(bps) {
+	if (!(bps > 0)) return '0 B/s';
+	if (bps < 1024) return Math.round(bps) + ' B/s';
+	if (bps < 1048576) return (bps / 1024).toFixed(1) + ' KB/s';
+	return (bps / 1048576).toFixed(2) + ' MB/s';
+}
+
 return view.extend({
 	load: function () {
-		return statusRPC().catch(function () { return { running: false }; });
+		/* 四份数据一起取：状态、设置、自定义规则、实时统计。
+		 * 用 Promise.all 而不是串行，页面打开时少等三个来回。 */
+		return Promise.all([
+			statusRPC().catch(function () { return { running: false }; }),
+			settingsRPC().catch(function () { return { ok: false, settings: {} }; }),
+			rulesRPC().catch(function () { return { ok: false, rules: [] }; }),
+			statRPC().catch(function () { return { ok: false }; })
+		]).then(function (r) {
+			return { status: r[0], settings: r[1], rules: r[2], stat: r[3] };
+		});
 	},
 
 	render: function (data) {
 		udx.injectStyles();
-		this.st = data || {};
+		data = data || {};
+		this.st = data.status || {};
+		this.settings = (data.settings && data.settings.settings) || {};
+		this.ruleList = (data.rules && data.rules.rules) || [];
+		this.lastStat = data.stat || null;
+		this.dnsMode = this.settings.dns_mode || 'normal';
 		this.filter = '';
 		this.busy = false;
 		this.testRows = null;
@@ -90,6 +152,32 @@ return view.extend({
 		this.nodeRunning = E('span', { 'class': 'udx-pill' }, '—');
 		this.nodeNow = E('span', { 'class': 'udx-proxy-now' }, '—');
 		this.nodeVer = E('span', { 'class': 'udx-proxy-dim' }, '—');
+
+		/* 分流模式三键：rule / global / direct。
+		 * 和下面「节点选择」的自动/手动不是一回事 —— 那个是选哪个节点出，
+		 * 这个是决定要不要按规则分流。放状态条里是因为它一改就影响全机。 */
+		this.btnModeRule = E('button', {
+			'class': 'btn cbi-button udx-proxy-mode',
+			'click': function () { self.doMode('rule'); }
+		}, '规则');
+		this.btnModeGlobal = E('button', {
+			'class': 'btn cbi-button udx-proxy-mode',
+			'click': function () { self.doMode('global'); }
+		}, '全局');
+		this.btnModeDirect = E('button', {
+			'class': 'btn cbi-button udx-proxy-mode',
+			'click': function () { self.doMode('direct'); }
+		}, '直连');
+
+		var modeBtns = E('div', {
+			'class': 'udx-proxy-mode-row',
+			'style': 'margin-left:0'
+		}, [
+			this.btnModeRule, this.btnModeGlobal, this.btnModeDirect
+		]);
+
+		/* 实时速率由前端差分算：后端只给累计值。 */
+		this.nodeLive = E('span', { 'class': 'udx-proxy-dim' }, '—');
 
 		var btnRestart = E('button', {
 			'class': 'btn cbi-button cbi-button-action',
@@ -117,6 +205,14 @@ return view.extend({
 				E('div', { 'class': 'udx-proxy-row' }, [
 					E('span', { 'class': 'udx-proxy-k' }, '内核版本'),
 					this.nodeVer
+				]),
+				E('div', { 'class': 'udx-proxy-row' }, [
+					E('span', { 'class': 'udx-proxy-k' }, '分流模式'),
+					modeBtns
+				]),
+				E('div', { 'class': 'udx-proxy-row' }, [
+					E('span', { 'class': 'udx-proxy-k' }, '实时'),
+					this.nodeLive
 				]),
 				E('div', { 'class': 'udx-proxy-row udx-proxy-actions' }, [
 					btnToggle, btnRestart
@@ -230,17 +326,132 @@ return view.extend({
 			])
 		]);
 
+		/* ---------- 分流规则 ---------- */
+		/* 自定义规则排在内置的国内直连表之前，所以这里加一条
+		 * 「DOMAIN-SUFFIX,openai.com,PROXY」能覆盖掉 3328 条里的判定。 */
+		this.nodeRules = E('div', { 'class': 'udx-proxy-nodes' });
+
+		var btnRuleAdd = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function () { self.doRuleAdd(); }
+		}, '添加规则');
+
+		var btnRuleImp = E('button', {
+			'class': 'btn cbi-button',
+			'click': function () { self.doRuleImport(); }
+		}, '批量导入');
+
+		var btnRuleExp = E('button', {
+			'class': 'btn cbi-button',
+			'click': function () { self.doRuleExport(); }
+		}, '导出');
+
+		var ruleCard = E('div', { 'class': 'udx-card' }, [
+			E('div', { 'class': 'udx-card-h' }, [
+				E('span', {}, '分流规则'),
+				E('span', { 'class': 'udx-proxy-dim' }, '自定义优先于国内直连表')
+			]),
+			E('div', { 'class': 'udx-frame udx-proxy-node-wrap' }, [
+				this.nodeRules,
+				E('div', { 'class': 'udx-proxy-actions-row' }, [
+					btnRuleAdd, btnRuleImp, btnRuleExp
+				])
+			])
+		]);
+
+		/* ---------- DNS 与端口 ---------- */
+		this.btnDnsNormal = E('button', {
+			'class': 'btn cbi-button udx-proxy-mode',
+			'click': function () { self.setDnsMode('normal'); }
+		}, '普通');
+		this.btnDnsFake = E('button', {
+			'class': 'btn cbi-button udx-proxy-mode',
+			'click': function () { self.setDnsMode('fake-ip'); }
+		}, 'fake-ip');
+
+		this.inputNs = E('input', {
+			'class': 'cbi-input-text',
+			'style': 'flex:1 1 auto;min-width:0',
+			'value': this.settings.dns_nameserver || ''
+		});
+		this.inputFb = E('input', {
+			'class': 'cbi-input-text',
+			'style': 'flex:1 1 auto;min-width:0',
+			'value': this.settings.dns_fallback || ''
+		});
+		this.inputRedir = E('input', {
+			'class': 'cbi-input-text',
+			'style': 'flex:0 0 90px',
+			'type': 'number',
+			'value': this.settings.redir_port || '7892'
+		});
+		this.chkRedirect = E('input', {
+			'type': 'checkbox',
+			'checked': (this.settings.dns_redirect || '0') == '1'
+		});
+
+		this.nodeDnsHint = E('div', { 'class': 'udx-proxy-dim', 'style': 'padding-top:6px' }, '');
+
+		var btnDnsSave = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function () { self.doSaveSettings(); }
+		}, '保存并重启内核');
+
+		var dnsCard = E('div', { 'class': 'udx-card' }, [
+			E('div', { 'class': 'udx-card-h' }, [
+				E('span', {}, 'DNS 与端口'),
+				E('span', { 'class': 'udx-proxy-dim' }, '改完需要重启内核')
+			]),
+			E('div', { 'class': 'udx-frame' }, [
+				E('div', { 'class': 'udx-proxy-row' }, [
+					E('span', { 'class': 'udx-proxy-k' }, '解析模式'),
+					E('div', { 'class': 'udx-proxy-mode-row', 'style': 'margin-left:0' }, [
+						this.btnDnsNormal, this.btnDnsFake
+					])
+				]),
+				E('div', { 'class': 'udx-proxy-row' }, [
+					E('span', { 'class': 'udx-proxy-k' }, 'DNS 服务器'),
+					this.inputNs
+				]),
+				E('div', { 'class': 'udx-proxy-row' }, [
+					E('span', { 'class': 'udx-proxy-k' }, '国外 fallback'),
+					this.inputFb
+				]),
+				E('div', { 'class': 'udx-proxy-row' }, [
+					E('span', { 'class': 'udx-proxy-k' }, '接管局域网'),
+					E('label', { 'style': 'display:flex;align-items:center;gap:6px;font-size:12px' }, [
+						this.chkRedirect,
+						E('span', {}, '把 dnsmasq 上游指向 mihomo（fake-ip 必须开）')
+					])
+				]),
+				E('div', { 'class': 'udx-proxy-row' }, [
+					E('span', { 'class': 'udx-proxy-k' }, '透明代理端口'),
+					this.inputRedir,
+					E('span', { 'class': 'udx-proxy-dim' }, '0 = 关闭透明代理')
+				]),
+				this.nodeDnsHint,
+				E('div', { 'class': 'udx-proxy-actions-row' }, [ btnDnsSave ])
+			])
+		]);
+
 		this.apply(this.st);
+		this.applyRules();
+		this.applySettings(this.settings);
+		this.applyStat(this.lastStat);
 		this.doLogs();
 
-		/* 轮询：只刷状态和节点，不重画整页（否则搜索框会失焦） */
+		/* 轮询：只刷状态和节点，不重画整页（否则搜索框会失焦）。
+		 * 实时速率单独一个更短的节拍 —— 15 秒一次的话数字基本不动。 */
 		this.timer = setInterval(function () { self.refresh(); }, POLL_MS);
+		this.statTimer = setInterval(function () { self.refreshStat(); }, STAT_MS);
 
 		return E('div', { 'class': 'udx-page udx-proxy-page' }, [
 			E('div', { 'class': 'udx-proxy-grid' }, [
 				statusCard, providerCard
 			]),
 			nodeCard,
+			ruleCard,
+			dnsCard,
 			testCard,
 			logCard
 		]);
@@ -292,6 +503,362 @@ return view.extend({
 		}
 
 		this.renderNodes();
+	},
+
+	/* ---------- 实时统计 ----------
+	 * 速率是前端差分的：后端只回累计字节数，两次采样差 / 时间才是速率。
+	 * 让后端算要么得跨请求记住上一次采样（进程重启就丢），要么得自己起定时器，
+	 * 都不如这里简单。第一次采样只记基准，不显示数字（否则第一屏是 0）。 */
+	applyStat: function (s) {
+		if (!s || !s.ok) {
+			this.nodeLive.textContent = '—';
+			return;
+		}
+
+		var t = Date.now();
+		var up = +s.up || 0;
+		var down = +s.down || 0;
+		var parts = [];
+
+		if (this.lastStat && this.lastStat.t) {
+			var dt = (t - this.lastStat.t) / 1000;
+			var dd = down - this.lastStat.down;
+			var du = up - this.lastStat.up;
+			/* 计数器重置（内核重启）时差值为负，这一轮不显示，只把基准更新掉 */
+			if (dt >= 1 && dd >= 0 && du >= 0)
+				parts.push('↓' + fmtRate(dd / dt) + '  ↑' + fmtRate(du / dt));
+		}
+
+		parts.push((s.conns || 0) + ' 连接');
+		if (s.delay > 0) parts.push(s.delay + 'ms');
+		if (s.mem > 0) parts.push(s.mem + ' MB');
+
+		this.nodeLive.textContent = parts.join(' · ');
+
+		/* 模式高亮：以内核实际回报的 mode 为准，不是以我们点过的为准 */
+		var m = s.mode || '';
+		this.btnModeRule.className = 'btn cbi-button udx-proxy-mode' +
+			(m == 'rule' ? ' cbi-button-action udx-proxy-mode-on' : '');
+		this.btnModeGlobal.className = 'btn cbi-button udx-proxy-mode' +
+			(m == 'global' ? ' cbi-button-action udx-proxy-mode-on' : '');
+		this.btnModeDirect.className = 'btn cbi-button udx-proxy-mode' +
+			(m == 'direct' ? ' cbi-button-action udx-proxy-mode-on' : '');
+
+		this.lastStat = { t: t, up: up, down: down };
+	},
+
+	refreshStat: function () {
+		var self = this;
+		statRPC().then(function (s) { self.applyStat(s); })
+			.catch(function () { /* 轮询失败静默 */ });
+	},
+
+	/* ---------- 分流规则 ---------- */
+	applyRules: function () {
+		this.nodeRules.textContent = '';
+
+		if (!this.ruleList || this.ruleList.length == 0) {
+			this.nodeRules.appendChild(E('div', { 'class': 'udx-proxy-dim' },
+				'还没有自定义规则。默认是国内域名直连、其余走代理；这里加的是例外，' +
+				'比如让某个国内 CDN 也走代理，或让某个国外站点直连。'));
+			return;
+		}
+
+		for (var i = 0; i < this.ruleList.length; i++)
+			this.nodeRules.appendChild(this.ruleRow(this.ruleList[i]));
+	},
+
+	ruleRow: function (r) {
+		var self = this;
+		var dim = r.enabled ? '1' : '0.45';
+
+		var btnToggle = E('button', {
+			'class': 'btn cbi-button cbi-button-neutral udx-proxy-mini',
+			'click': function () { self.doRuleToggle(r.id, !r.enabled); }
+		}, r.enabled ? '禁用' : '启用');
+
+		var btnDel = E('button', {
+			'class': 'btn cbi-button cbi-button-remove udx-proxy-mini',
+			'click': function () { self.doRuleDel(r); }
+		}, '删除');
+
+		return E('div', { 'class': 'udx-proxy-prov' }, [
+			E('span', {
+				'class': 'udx-proxy-prov-name',
+				'style': 'flex:0 0 auto;font-size:11px;letter-spacing:.02em;opacity:' + dim
+			}, r.type),
+			E('span', { 'class': 'udx-proxy-prov-stats', 'style': 'opacity:' + dim }, [
+				E('span', { 'style': 'font-weight:600;word-break:break-all' }, r.value),
+				E('span', {}, '→ ' + r.target)
+			]),
+			btnToggle, btnDel
+		]);
+	},
+
+	refreshRules: function () {
+		var self = this;
+		rulesRPC().then(function (r) {
+			if (r && r.ok) {
+				self.ruleList = r.rules || [];
+				self.applyRules();
+			}
+		}).catch(function () { /* 忽略 */ });
+	},
+
+	doRuleToggle: function (id, enabled) {
+		var self = this;
+		this.busy = true;
+		ruleToggleRPC(id, enabled ? '1' : '0').then(function (r) {
+			self.busy = false;
+			if (!r || !r.ok) {
+				ui.addNotification(null, E('p', {}, '操作失败：' + ((r && r.error) || '未知错误')), 'error');
+				return;
+			}
+			self.refreshRules();
+		}).catch(function (e) {
+			self.busy = false;
+			ui.addNotification(null, E('p', {}, '操作失败：' + e), 'error');
+		});
+	},
+
+	doRuleDel: function (r) {
+		var self = this;
+		var body = [
+			E('p', {}, '删除规则 ' + r.type + ',' + r.value + ',' + r.target + '？'),
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'btn', 'click': ui.hideModal }, '取消'),
+				E('button', {
+					'class': 'btn cbi-button cbi-button-negative',
+					'click': function () {
+						ui.hideModal();
+						ruleDelRPC(r.id).then(function (x) {
+							if (!x || !x.ok) {
+								ui.addNotification(null, E('p', {}, '删除失败：' + ((x && x.error) || '未知错误')), 'error');
+								return;
+							}
+							self.refreshRules();
+						}).catch(function (e) {
+							ui.addNotification(null, E('p', {}, '删除失败：' + e), 'error');
+						});
+					}
+				}, '删除')
+			])
+		];
+		ui.showModal('删除规则', body);
+	},
+
+	doRuleAdd: function () {
+		var self = this;
+
+		var selType = E('select', { 'class': 'cbi-input-select' }, [
+			E('option', { 'value': 'DOMAIN-SUFFIX' }, '域名后缀　DOMAIN-SUFFIX'),
+			E('option', { 'value': 'DOMAIN' }, '完整域名　DOMAIN'),
+			E('option', { 'value': 'DOMAIN-KEYWORD' }, '域名关键字　DOMAIN-KEYWORD'),
+			E('option', { 'value': 'IP-CIDR' }, 'IP 段　IP-CIDR'),
+			E('option', { 'value': 'GEOIP' }, '国家　GEOIP')
+		]);
+
+		var inpValue = E('input', {
+			'class': 'cbi-input-text',
+			'placeholder': '例：openai.com'
+		});
+
+		var selTarget = E('select', { 'class': 'cbi-input-select' }, [
+			E('option', { 'value': 'PROXY' }, '走代理　PROXY'),
+			E('option', { 'value': 'DIRECT' }, '直连　DIRECT'),
+			E('option', { 'value': 'REJECT' }, '拦截　REJECT'),
+			E('option', { 'value': '自动选择' }, '自动选择最快节点')
+		]);
+
+		var errNode = E('div', { 'style': 'color:#dc2626;font-size:12px' }, '');
+
+		var field = function (title, node) {
+			return E('div', { 'class': 'cbi-value' }, [
+				E('label', { 'class': 'cbi-value-title' }, title),
+				E('div', { 'class': 'cbi-value-field' }, [node])
+			]);
+		};
+
+		var submit = function () {
+			errNode.textContent = '';
+			ruleAddRPC(selType.value, inpValue.value.trim(), selTarget.value)
+				.then(function (r) {
+					if (!r || !r.ok) {
+						errNode.textContent = (r && r.error) || '添加失败';
+						return;
+					}
+					ui.hideModal();
+					self.refreshRules();
+				}).catch(function (e) {
+					errNode.textContent = '' + e;
+				});
+		};
+
+		ui.showModal('添加分流规则', [
+			field('类型', selType),
+			field('内容', inpValue),
+			field('目标', selTarget),
+			errNode,
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'btn', 'click': ui.hideModal }, '取消'),
+				E('button', { 'class': 'btn cbi-button cbi-button-positive', 'click': submit }, '添加')
+			])
+		]);
+	},
+
+	doRuleImport: function () {
+		var self = this;
+
+		var ta = E('textarea', {
+			'class': 'cbi-input-textarea',
+			'style': 'width:100%;height:180px;font-family:monospace',
+			'placeholder': '每行一条：类型,内容,目标\n例：\nDOMAIN-SUFFIX,openai.com,PROXY\nDOMAIN-KEYWORD,netflix,DIRECT\nIP-CIDR,8.8.8.8/32,PROXY'
+		});
+
+		var errNode = E('div', { 'style': 'color:#dc2626;font-size:12px' }, '');
+
+		ui.showModal('批量导入分流规则', [
+			E('p', { 'class': 'udx-proxy-dim' },
+				'每行一条，格式 类型,内容,目标；# 开头的行会跳过。' +
+				'目标只能是 DIRECT / PROXY / REJECT / 自动选择 / 手动选择。'),
+			ta,
+			errNode,
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'btn', 'click': ui.hideModal }, '取消'),
+				E('button', {
+					'class': 'btn cbi-button cbi-button-positive',
+					'click': function () {
+						errNode.textContent = '';
+						ruleImportRPC(ta.value).then(function (r) {
+							if (!r || !r.ok) {
+								errNode.textContent = (r && r.error) || '导入失败';
+								return;
+							}
+							ui.hideModal();
+							var msg = '已导入 ' + r.added + ' 条';
+							if (r.bad && r.bad.length)
+								msg += '，' + r.bad.length + ' 条被跳过：' + r.bad.slice(0, 3).join('；');
+							ui.addNotification(null, E('p', {}, msg), 'info');
+							self.refreshRules();
+						}).catch(function (e) {
+							errNode.textContent = '' + e;
+						});
+					}
+				}, '导入')
+			])
+		]);
+	},
+
+	doRuleExport: function () {
+		ruleExportRPC().then(function (r) {
+			var txt = (r && r.ok) ? (r.text || '') : '（读取失败）';
+
+			var ta = E('textarea', {
+				'class': 'cbi-input-textarea',
+				'style': 'width:100%;height:200px;font-family:monospace',
+				'readonly': 'readonly'
+			});
+			ta.value = txt || '（没有启用的自定义规则）';
+
+			ui.showModal('导出分流规则', [
+				E('p', { 'class': 'udx-proxy-dim' }, '复制下面的文本即可备份，或在别的设备上批量导入。'),
+				ta,
+				E('div', { 'class': 'right' }, [
+					E('button', { 'class': 'btn', 'click': ui.hideModal }, '关闭')
+				])
+			]);
+		}).catch(function () {
+			ui.addNotification(null, E('p', {}, '导出失败'), 'error');
+		});
+	},
+
+	/* ---------- DNS 与端口 ---------- */
+	setDnsMode: function (m, silent) {
+		this.dnsMode = m;
+
+		var on = 'btn cbi-button udx-proxy-mode cbi-button-action udx-proxy-mode-on';
+		var off = 'btn cbi-button udx-proxy-mode';
+		this.btnDnsNormal.className = (m == 'normal') ? on : off;
+		this.btnDnsFake.className = (m == 'fake-ip') ? on : off;
+
+		/* fake-ip 必须配合接管：不接管的话客户端拿到的 198.18.x.x 根本不会
+		 * 进内核，表现是"所有网站都打不开"。这里直接帮用户勾上。 */
+		if (!silent && m == 'fake-ip' && !this.chkRedirect.checked) {
+			this.chkRedirect.checked = true;
+			this.nodeDnsHint.textContent = 'fake-ip 需要接管 DNS，已自动勾选';
+		}
+	},
+
+	applySettings: function (s) {
+		s = s || {};
+		this.inputNs.value = s.dns_nameserver || '';
+		this.inputFb.value = s.dns_fallback || '';
+		this.inputRedir.value = s.redir_port || '7892';
+		this.chkRedirect.checked = (s.dns_redirect || '0') == '1';
+
+		this.setDnsMode(s.dns_mode || 'normal', true);
+
+		if (s.dns_active)
+			this.nodeDnsHint.textContent =
+				'局域网 DNS 已由 mihomo 接管（dnsmasq → 127.0.0.1#1053）';
+		else if ((s.dns_redirect || '0') == '1' || (s.dns_mode == 'fake-ip'))
+			this.nodeDnsHint.textContent =
+				'设置要求接管，但当前没生效 —— 通常是内核没运行';
+		else
+			this.nodeDnsHint.textContent =
+				'未接管：局域网设备仍用原有 DNS，fake-ip 不会生效';
+	},
+
+	doSaveSettings: function () {
+		var self = this;
+		this.busy = true;
+		ui.showModal(null, [ E('p', { 'class': 'spinning' }, '正在应用并重启内核（约 5 秒）…') ]);
+
+		settingsSetRPC(
+			'',                                   /* mode 由状态条三键单独管 */
+			this.inputRedir.value.trim(),
+			'1',
+			this.dnsMode,
+			this.inputNs.value.trim(),
+			this.inputFb.value.trim(),
+			this.chkRedirect.checked ? '1' : '0'
+		).then(function (r) {
+			ui.hideModal();
+			self.busy = false;
+
+			if (!r || !r.ok) {
+				ui.addNotification(null, E('p', {},
+					'保存失败：' + ((r && r.error) || '未知错误')), 'error');
+				return;
+			}
+
+			ui.addNotification(null, E('p', {}, '已应用，内核正在重启'), 'info');
+			setTimeout(function () { self.refresh(); self.refreshStat(); }, 6000);
+		}).catch(function (e) {
+			ui.hideModal();
+			self.busy = false;
+			ui.addNotification(null, E('p', {}, '保存失败：' + e), 'error');
+		});
+	},
+
+	doMode: function (m) {
+		var self = this;
+		if (this.busy) return;
+		this.busy = true;
+
+		modeRPC(m).then(function (r) {
+			self.busy = false;
+			if (!r || !r.ok) {
+				ui.addNotification(null, E('p', {},
+					'切换失败：' + ((r && r.error) || '未知错误')), 'error');
+				return;
+			}
+			/* 热切换不重启进程，状态立刻就能读回来 */
+			self.refreshStat();
+		}).catch(function (e) {
+			self.busy = false;
+			ui.addNotification(null, E('p', {}, '切换失败：' + e), 'error');
+		});
 	},
 
 	/* uci 里的一个订阅源行：名称、URL、启用开关、删除 */
@@ -410,6 +977,15 @@ return view.extend({
 		var self = this;
 		statusRPC().then(function (st) { self.apply(st); })
 			.catch(function () { /* 轮询失败静默，不打断用户操作 */ });
+	},
+
+	/* 离开页面必须清定时器：否则切到别的页还在每 4 秒打一次 ubus + 拉一次
+	 * connections，小设备上白耗 CPU（而且回调里用的 DOM 已经不在文档里）。 */
+	destroy: function () {
+		if (this.timer) clearInterval(this.timer);
+		if (this.statTimer) clearInterval(this.statTimer);
+		this.timer = null;
+		this.statTimer = null;
 	},
 
 	/* ---------- 动作 ---------- */
