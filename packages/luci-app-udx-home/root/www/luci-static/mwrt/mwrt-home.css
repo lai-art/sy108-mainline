@@ -3398,65 +3398,107 @@ html:not(#mwrt-nope) #P.L .tv-bz{--tva:#14b8a6!important;--tvb:#7dd3fc!important
 .P .pc-hm.bad{color:var(--rd)}
 
 
-/* ---------- 蜂窝流量统计（设备总览右栏，电子播报卡与「在线设备」之间） ----------
-   这一格只有 260~320px 宽，所以全部单列往下排：
-   大数字 / 进度条 / 国内 / 国外 / 今日·下行·上行 / 两个按钮。
-   两列并排到这么窄会挤成一团（第一版就是这么错的）。
-   字号、圆角、底色都跟左边的 .tl 磁贴和下面的 .dv-cell 对齐。 */
-/* 侧栏是 flex column + gap，卡片自带的 margin-bottom 会叠上去，这里清零；
-   内边距也比页面上的大卡收一档，不然窄栏里字都挤到边上。 */
-.P .nu-card{padding:12px 13px;margin-bottom:0;border-radius:12px}
-.P .nu-hd{display:flex;align-items:center;gap:6px;margin-bottom:8px}
-.P .nu-hd .cd-t{margin-bottom:0}
-.P .nu-cyc{margin-left:auto;font-size:10.5px;color:var(--t2);font-variant-numeric:tabular-nums;white-space:nowrap}
-.P .nu-hero{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin-bottom:7px}
-.P .nu-v{font-size:24px;font-weight:600;letter-spacing:-0.4px;line-height:1.1;font-variant-numeric:tabular-nums}
-.P .nu-remain{margin-left:auto;font-size:11px;color:var(--t2);white-space:nowrap}
-.P .nu-remain b{font-size:13.5px;font-weight:600;color:var(--t1);margin:0 2px;font-variant-numeric:tabular-nums}
-.P .nu-bar{height:6px;border-radius:3px;background:rgba(255,255,255,0.07);overflow:hidden;margin-bottom:5px}
-.P.L .nu-bar{background:rgba(20,28,60,0.07)}
-.P .nu-bar>i{display:block;height:100%;width:0;border-radius:3px;background:var(--gn);transition:width 0.5s ease,background 0.3s}
+/* ---------- 蜂窝流量统计（右栏，电子播报卡与「在线设备」之间） ----------
+   卡面只留三样：本月已用 / 进度 / 下行·上行，加一行「详情」。国内 · 国外 · 今日 ·
+   设置上限 · 清零全部收进「点卡片弹出的浮窗」—— 这一格只有 260~320px 宽，
+   原来六行信息全摊在卡上，一眼抓不到重点（用户 2026-12-02 要求改概览 + 浮窗）。
+
+   外观对齐右栏的电子播报卡(#P .dv-mini)：14px 圆角 + --dk 淡渐变底 + --dk 12% 描边。
+   不要用页面大卡那套 .cd（实心 --c1 + --bd 描边）—— 右栏其它格子都是透明的，
+   中间突然一张实心卡会跳出来，这就是用户说的"跟其他卡片样式不一致"。 */
+.P .nu-card{box-sizing:border-box;padding:12px 13px 11px;border-radius:14px;cursor:pointer;
+ background:linear-gradient(160deg,color-mix(in srgb,var(--dk) 9%,transparent),color-mix(in srgb,var(--dk) 3%,transparent));
+ border:1px solid color-mix(in srgb,var(--dk) 12%,transparent);
+ transition:border-color .2s}
+.P .nu-card:hover{border-color:color-mix(in srgb,var(--dk) 30%,transparent)}
+.P .nu-card:focus-visible{outline:none;border-color:var(--dk)}
+.P .nu-hd{display:flex;align-items:center;gap:6px;margin-bottom:9px}
+.P .nu-hd>i{font-size:10px;color:var(--dk)}
+.P .nu-tt{font-size:12px;font-weight:600;color:var(--t1);letter-spacing:.2px}
+.P .nu-cyc{margin-left:auto;font-size:10px;color:var(--t2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.P .nu-hero{display:flex;align-items:baseline;gap:6px;margin-bottom:7px}
+.P .nu-v{font-size:22px;font-weight:700;letter-spacing:-.5px;line-height:1.1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.P .nu-remain{margin-left:auto;min-width:0;font-size:10.5px;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.P .nu-remain b{font-size:12px;font-weight:600;color:var(--t1);margin-left:2px;font-variant-numeric:tabular-nums}
+.P .nu-bar{height:5px;border-radius:3px;background:color-mix(in srgb,var(--dk) 14%,transparent);overflow:hidden;margin-bottom:5px}
+.P .nu-bar.big{height:8px;border-radius:4px;margin-bottom:6px}
+.P .nu-bar>i{display:block;height:100%;width:0;border-radius:3px;background:var(--dk);transition:width .5s ease,background .3s}
 .P .nu-bar>i.warn{background:var(--og)}
 .P .nu-bar>i.hot{background:var(--rd)}
-.P .nu-sub{display:flex;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--t2);font-variant-numeric:tabular-nums;margin-bottom:6px}
-.P .nu-sub span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* 国内 / 国外：一行一组，值在右，进度条压在下面那 3px */
+.P .nu-sub{font-size:10px;color:var(--t2);font-variant-numeric:tabular-nums;margin-bottom:8px}
+.P .nu-io{display:flex;align-items:center;gap:9px;font-size:10.5px;color:var(--t2);font-variant-numeric:tabular-nums}
+.P .nu-ioi{display:inline-flex;align-items:center;gap:3px;min-width:0}
+.P .nu-ioi>i{font-size:8.5px}
+.P .nu-ioi.dn>i{color:var(--gn)}
+.P .nu-ioi.up>i{color:var(--og)}
+.P .nu-ioi b{font-weight:600;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.P .nu-more{margin-left:auto;display:inline-flex;align-items:center;gap:3px;flex:none;font-size:9.5px;color:var(--t2)}
+.P .nu-more i{font-size:7.5px}
+.P .nu-card:hover .nu-more{color:var(--dk)}
+
+/* ---------- 点卡片弹出的浮窗 ----------
+   尺寸 / 底色沿用页面上那套窗口(#P .wfm-win)：344px 宽、16px 圆角、--c1 不透明底、
+   同样的模糊遮罩 —— 看起来是这页自家的窗，不是外挂一层。 */
+.P .nu-mask{position:fixed;inset:0;z-index:10070;display:none;align-items:center;justify-content:center;padding:18px;
+ background:rgba(6,8,14,.55);backdrop-filter:blur(14px) saturate(130%);-webkit-backdrop-filter:blur(14px) saturate(130%)}
+.P.L .nu-mask{background:rgba(226,230,240,.45)}
+.P .nu-mask.on{display:flex}
+.P .nu-pop{position:relative;box-sizing:border-box;width:100%;max-width:344px;max-height:calc(100vh - 36px);overflow-y:auto;
+ background:var(--c1);border:1px solid var(--bd);border-radius:16px;padding:16px 17px 17px;
+ box-shadow:0 24px 60px rgba(0,0,0,.45);animation:nu-in .2s ease-out}
+.P.L .nu-pop{box-shadow:0 24px 60px rgba(0,0,0,.16)}
+@keyframes nu-in{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}
+.P .nu-x{position:absolute;top:9px;right:9px;width:26px;height:26px;display:flex;align-items:center;justify-content:center;
+ padding:0;border:0;border-radius:50%;background:none;color:var(--t2);font-size:13px;cursor:pointer;transition:background .15s,color .15s}
+.P .nu-x:hover{background:color-mix(in srgb,var(--t2) 16%,transparent);color:var(--t1)}
+.P .nu-ph{display:flex;align-items:center;gap:7px;margin-bottom:13px;padding-right:26px}
+.P .nu-ph>i{font-size:10.5px;color:var(--dk)}
+.P .nu-pht{font-size:13px;font-weight:700;color:var(--t1);letter-spacing:.2px}
+.P .nu-pcyc{margin-left:auto;font-size:10px;color:var(--t2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.P .nu-pnum{display:flex;align-items:baseline;gap:6px;margin-bottom:9px}
+.P .nu-pv{font-size:26px;font-weight:700;letter-spacing:-.6px;line-height:1.1;font-variant-numeric:tabular-nums}
+.P .nu-pmeta{display:flex;justify-content:space-between;gap:8px;font-size:10.5px;color:var(--t2);
+ font-variant-numeric:tabular-nums;margin-bottom:10px}
+.P .nu-pmeta span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 国内 / 国外：一行一组，值在右，3px 进度条压在下面那行 */
 .P .nu-row{display:grid;grid-template-columns:auto 1fr auto;align-items:baseline;gap:6px;
- padding:7px 0 6px;border-bottom:1px solid rgba(255,255,255,0.06);position:relative}
-.P.L .nu-row{border-bottom-color:rgba(20,28,60,0.07)}
+ padding:8px 0 7px;border-bottom:1px solid rgba(255,255,255,.06);position:relative}
+.P.L .nu-row{border-bottom-color:rgba(20,28,60,.07)}
 .P .nu-rl{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--t2);white-space:nowrap}
 .P .nu-rl i{font-size:9.5px}
 .P .nu-row.cn .nu-rl i{color:var(--gn)}
 .P .nu-row.fn .nu-rl i{color:var(--bl)}
-.P .nu-rv{font-size:12.5px;font-weight:600;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;
+.P .nu-rv{font-size:13px;font-weight:600;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;
  overflow:hidden;text-overflow:ellipsis;justify-self:end}
 .P .nu-rp{font-size:10px;color:var(--t2);min-width:34px;text-align:right;font-variant-numeric:tabular-nums}
 .P .nu-rb{position:absolute;left:0;right:0;bottom:0;height:2px;background:transparent;overflow:hidden}
-.P .nu-rb>i{display:block;height:100%;width:0;transition:width 0.5s ease}
+.P .nu-rb>i{display:block;height:100%;width:0;transition:width .5s ease}
 .P .nu-row.cn .nu-rb>i{background:var(--gn)}
 .P .nu-row.fn .nu-rb>i{background:var(--bl)}
-/* 今日 / 下行 / 上行：跟本卡其它行同一套 .ir 观感，单列省宽度 */
-.P .nu-kv{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;
- border-bottom:1px solid rgba(255,255,255,0.06)}
-.P.L .nu-kv{border-bottom-color:rgba(20,28,60,0.07)}
-.P .nu-kv span{font-size:11px;color:var(--t2)}
-.P .nu-kv b{font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
-.P .nu-acts{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:10px}
-.P .nu-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:8px;
- border:1px solid var(--bd);background:transparent;color:var(--t1);font-size:11.5px;font-family:inherit;
- cursor:pointer;transition:border-color 0.2s,color 0.2s;white-space:nowrap}
+/* 今日 / 下行 / 上行：三格并排 —— 浮窗有 344px 宽，这里是唯一能横排的地方 */
+.P .nu-pkv{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:12px 0 2px}
+.P .nu-pc{padding:8px 9px;border-radius:9px;background:color-mix(in srgb,var(--t2) 11%,transparent);min-width:0}
+.P .nu-pc span{display:block;font-size:9.5px;color:var(--t2);margin-bottom:3px}
+.P .nu-pc b{display:block;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;
+ white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.P .nu-acts{display:flex;align-items:center;gap:7px;margin-top:13px}
+.P .nu-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border-radius:8px;
+ border:1px solid color-mix(in srgb,var(--t2) 26%,transparent);background:transparent;color:var(--t1);font-size:11.5px;font-family:inherit;
+ cursor:pointer;transition:border-color .2s,color .2s;white-space:nowrap}
 .P .nu-btn:hover{border-color:var(--ac);color:var(--ac)}
 .P .nu-btn.danger:hover{border-color:var(--rd);color:var(--rd)}
 .P .nu-btn i{font-size:10px}
-.P .nu-btn:disabled{opacity:0.5;cursor:default}
-.P .nu-note{font-size:10.5px;color:var(--t2);line-height:1.5;flex:1 1 100%}
+.P .nu-btn:disabled{opacity:.5;cursor:default}
+.P .nu-note{display:block;margin-top:9px;font-size:10.5px;color:var(--t2);line-height:1.5}
+.P .nu-note:empty{display:none}
 .P .nu-note.bad{color:var(--rd)}
 .P .nu-note.ok{color:var(--gn)}
-.P .nu-form{display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--bd);gap:8px;flex-direction:column}
+.P .nu-form{display:none;margin-top:11px;padding-top:11px;border-top:1px solid var(--bd);gap:8px;flex-direction:column}
 .P .nu-form.on{display:flex}
 .P .nu-fr{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--t2)}
-.P .nu-fr input{width:72px;padding:4px 7px;border-radius:7px;border:1px solid var(--bd);background:var(--c2);
+.P .nu-fr input{width:72px;padding:4px 7px;border-radius:7px;border:1px solid color-mix(in srgb,var(--t2) 26%,transparent);background:color-mix(in srgb,var(--t2) 6%,transparent);
  color:var(--t1);font-size:12px;font-family:inherit;font-variant-numeric:tabular-nums}
 .P .nu-fr input:focus{outline:none;border-color:var(--ac)}
 .P .nu-tip{font-size:10.5px;color:var(--t2);line-height:1.55}
 .P .nu-tip b{color:var(--t1);font-weight:600}
+.P .nu-pfoot{margin-top:11px;padding-top:10px;border-top:1px solid var(--bd);font-size:9.5px;color:var(--t2);line-height:1.55}
