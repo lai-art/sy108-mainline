@@ -1,0 +1,18 @@
+#!/bin/sh
+# 把后台采样器挂进 cron。
+# 没有这一步，刷机后 /etc/crontabs/root 是空的，udx-event-logger 永远不会
+# 被调用——「最近读卡记录」和每分钟心跳会静默失效（热推时装过一次，但那只
+# 存在于当前设备的 /overlay，不随固件走）。
+# 本脚本由 /etc/uci-defaults 机制在首次启动时执行一次，成功后自动删除。
+
+[ -x /usr/libexec/udx-event-logger ] || exit 0
+
+if ! grep -q 'udx-event-logger' /etc/crontabs/root 2>/dev/null; then
+	mkdir -p /etc/crontabs
+	echo '* * * * * /usr/libexec/udx-event-logger' >> /etc/crontabs/root
+fi
+
+/etc/init.d/cron enable  >/dev/null 2>&1
+/etc/init.d/cron restart >/dev/null 2>&1
+
+exit 0

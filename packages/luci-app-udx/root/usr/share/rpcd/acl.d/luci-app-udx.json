@@ -32,7 +32,12 @@
    },
    "uci": [
     "udx-usb"
-   ]
+   ],
+   "file": {
+    "/tmp/udx-sim-events.log": [
+     "read"
+    ]
+   }
   },
   "write": {
    "ubus": {
