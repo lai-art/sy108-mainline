@@ -63,13 +63,21 @@ define Package/mihomo
 endef
 
 define Package/mihomo/conffiles
-/etc/mihomo/config.yaml
+# 只把 uci 配置当 conffile：它是唯一数据源，用户改的东西都在里面（订阅源、
+# 自定义分流、DNS、端口）。config.yaml 是 mihomo-gen 的产物，每次启动重建，
+# 标成 conffile 只会在升级时留下 config.yaml-opkg 垃圾。
+/etc/config/mihomo
 endef
 
 define Package/mihomo/install
-	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/mihomo/rules $(1)/usr/libexec $(1)/usr/bin $(1)/etc/uci-defaults
+	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/config $(1)/etc/mihomo/rules \
+		$(1)/usr/libexec $(1)/usr/bin $(1)/etc/uci-defaults
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/packages/mihomo/files/etc/init.d/mihomo $(1)/etc/init.d/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/packages/mihomo/files/usr/libexec/mihomo-fetch $(1)/usr/libexec/
+	# 配置生成器：从 uci 生成完整 config.yaml。原先漏装了 ——
+	# 设备上那份是手工传的，新刷的机器根本没有这个文件，界面上加订阅源会直接失败。
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/packages/mihomo/files/usr/libexec/mihomo-gen $(1)/usr/libexec/
+	$(INSTALL_CONF) $(PKG_BUILD_DIR)/packages/mihomo/files/etc/config/mihomo $(1)/etc/config/
 	# 内核本体：squashfs 里是压缩存的，运行时直接 mmap 执行，不再解压到 /tmp。
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/mihomo.bin $(1)/usr/bin/mihomo
 	$(INSTALL_CONF) $(PKG_BUILD_DIR)/packages/mihomo/files/etc/mihomo/config.yaml $(1)/etc/mihomo/

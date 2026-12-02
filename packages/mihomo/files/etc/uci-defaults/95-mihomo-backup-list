@@ -8,7 +8,15 @@
 f=/etc/sysupgrade.conf
 [ -f "$f" ] || : > "$f"
 
-for p in /etc/mihomo/ /etc/udx-netusage/; do
+# 只保留流量统计（state.json 是累计值，丢了等于流量记录清零）。
+#
+# 代理这边不需要额外写：
+#   * 订阅源 / 自定义分流 / DNS / 端口都在 /etc/config/mihomo，
+#     而 /etc/config/ 本来就在系统默认保留范围内；
+#   * /etc/mihomo/config.yaml 是 mihomo-gen 的产物，每次启动重建；
+#   * /etc/mihomo/rules/cn-domain.txt 必须跟着固件走 —— 如果把整个
+#     /etc/mihomo/ 加进保留列表，规则表会永远停在升级前的旧版本。
+for p in /etc/udx-netusage/; do
 	grep -qxF "$p" "$f" 2>/dev/null || echo "$p" >> "$f"
 done
 
