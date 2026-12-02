@@ -5643,7 +5643,7 @@ function run(fresh){
  var x=new XMLHttpRequest();
  cur=x;
  x.open('GET',PROBE+(fresh?'?fresh=1':'?_='+Date.now()),true);
- x.timeout=15000;
+ x.timeout=24000;   /* 墙外三站改走代理后最坏 18 秒，15 秒会把成功也砍成失败 */
  x.onreadystatechange=function(){
   if(x.readyState!==4)return;
   if(cur!==x)return;      /* 已经被 abort() 换掉的旧请求, 结果直接扔 */

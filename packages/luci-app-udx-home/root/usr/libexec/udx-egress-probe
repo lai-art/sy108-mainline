@@ -50,8 +50,16 @@ probe() {
 	_u="$2"
 	shift 2
 	{
+		# 走本机代理时**不能**绑 WAN 口：代理地址是 127.0.0.1，
+		# --interface wwan0 会让 curl 从蜂窝 IP 去连回环，必然超时
+		# （2026-12-02 实测：三个墙外站都恰好卡在 --max-time 上 rc28，
+		#  同一条 curl 手动去掉 --interface 就 1~16 秒通）。
+		case " $* " in
+			*" -x "*) _IF="" ;;
+			*)        _IF="$IF" ;;
+		esac
 		# shellcheck disable=SC2086
-		curl -s -o /dev/null $IF "$@" -w "$FMT" "$_u" 2>/dev/null
+		curl -s -o /dev/null $_IF "$@" -w "$FMT" "$_u" 2>/dev/null
 		echo "rc=$?"
 	} > "$DIR/$_f" 2>/dev/null
 }
@@ -81,9 +89,16 @@ proxy_up() {
 		grep -q ':1ED2 ' /proc/net/tcp6 2>/dev/null
 }
 if proxy_up; then
-	probe ytp  'https://www.youtube.com/'            -A 'Mozilla/5.0' -x "$PROXY" --connect-timeout 2 --max-time 4 &
-	probe ggp  'https://www.google.com/generate_204' -A 'Mozilla/5.0' -x "$PROXY" --connect-timeout 2 --max-time 4 &
-	probe cfxp 'https://1.1.1.1/cdn-cgi/trace'       -A 'Mozilla/5.0' -x "$PROXY" --connect-timeout 2 --max-time 4 &
+	# 实测经代理：gstatic 1s、Google 4.6s、YouTube 12.2s、Cloudflare 14.6s。
+	# 原来和直连共用 4 秒上限，代理明明通也被判超时，界面上三个全红。
+	# 这里单独放宽到 16 秒；前端 XHR 超时同步提到 22 秒。
+	# 注意：HTTP 代理下 --connect-timeout 连 CONNECT 握手一起管，设了 3s/10s
+	# 就把本来 1~16 秒能通的站砍在 3s/10s（实测 total 恰好卡在这个数、rc28）。
+	# 所以走代理这三路**不要**给 connect-timeout，只靠 --max-time 兜底。
+	# 实测：Google 1.4s、YouTube 15.6s、Cloudflare 1.3s，给 18 秒留点余量。
+	probe ytp  'https://www.youtube.com/'            -A 'Mozilla/5.0' -x "$PROXY" --max-time 18 &
+	probe ggp  'https://www.google.com/generate_204' -A 'Mozilla/5.0' -x "$PROXY" --max-time 18 &
+	probe cfxp 'https://1.1.1.1/cdn-cgi/trace'       -A 'Mozilla/5.0' -x "$PROXY" --max-time 18 &
 else
 	probe yt   'https://www.youtube.com/'            -A 'Mozilla/5.0' --connect-timeout 2 --max-time 4 &
 	probe gg   'https://www.google.com/generate_204' -A 'Mozilla/5.0' --connect-timeout 2 --max-time 4 &
