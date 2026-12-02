@@ -110,10 +110,12 @@ proxy-groups:
 # PROXY 用 use 直接引入所有 provider 的节点。
 # 只放子组的话，PROXY.all 里只有子组名，前端从节点列表点具体节点
 # 会报 "proxy not exist" —— 那个节点不在 PROXY 的候选里。
+# proxies 里的「自动选择 / 手动选择」是两种模式的快捷入口。
 - name: PROXY
   type: select
   proxies:
   - 自动选择
+  - 手动选择
   - DIRECT
   use:
 GROUPS
@@ -121,6 +123,7 @@ GROUPS
 echo "$prov_list" >> "$TMP"
 
 cat >> "$TMP" <<'GROUPS2'
+# 自动选择：url-test 自动挑延迟最低的节点
 - name: 自动选择
   type: url-test
   url: http://www.gstatic.com/generate_204
@@ -129,6 +132,15 @@ cat >> "$TMP" <<'GROUPS2'
   lazy: true
   use:
 GROUPS2
+
+echo "$prov_list" >> "$TMP"
+
+cat >> "$TMP" <<'GROUPS3'
+# 手动选择：select 组，节点由用户在界面上点选，不自动切换
+- name: 手动选择
+  type: select
+  use:
+GROUPS3
 
 echo "$prov_list" >> "$TMP"
 

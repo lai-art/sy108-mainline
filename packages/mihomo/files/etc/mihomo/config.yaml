@@ -52,10 +52,12 @@ proxy-groups:
 # 原因：只放子组时 PROXY.all 里只有 [自动选择, 手动选择, DIRECT] 三项，
 # 前端从节点列表里点某个具体节点会报 "proxy not exist" —— 那个节点根本
 # 不在 PROXY 的候选里。use + proxies 可以并存，节点和子组都直接可选。
+# proxies 里的「自动选择 / 手动选择」是两种模式的快捷入口。
 - name: PROXY
   type: select
   proxies:
   - 自动选择
+  - 手动选择
   - DIRECT
   use:
   - ermao

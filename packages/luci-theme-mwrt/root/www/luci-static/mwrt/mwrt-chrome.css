@@ -4279,6 +4279,22 @@ html[data-darkmode="true"] .bn-range::-webkit-slider-thumb{background:#0a0a0a;bo
 }
 
 /* 节点列表：限高滚动，否则几百条会把页面撑到几屏 */
+:root:not(#mwrt-nope) .udx-proxy-mode-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+:root:not(#mwrt-nope) .udx-proxy-mode {
+  padding: 2px 12px !important;
+  min-height: 26px !important;
+  line-height: 1.4 !important;
+  font-size: 12px !important;
+}
+:root:not(#mwrt-nope) .udx-proxy-mode-on {
+  font-weight: 600;
+}
+
 :root:not(#mwrt-nope) .udx-proxy-search {
   width: 100%;
   margin-bottom: 8px;

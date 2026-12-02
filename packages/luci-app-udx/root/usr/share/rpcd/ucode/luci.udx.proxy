@@ -25,9 +25,14 @@ const LOG = '/var/log/mihomo.log';
 
 /* 调本地 RESTful API。ucode 没有 http 客户端，用 curl 最省事。
  * 不加 -f：要看 4xx/5xx 的响应体做诊断，-f 会把 body 丢掉。
- * --max-time 8：内核卡死时不能让 uhttpd 一直等。 */
+ * --max-time 8：内核卡死时不能让 uhttpd 一直等。
+ *
+ * 关键点：-w 输出 HTTP 状态码。mihomo 的 PUT 操作（切换节点、更新
+ * 订阅、热加载配置）成功时返回 204，响应体为空。只看 body 为空就判
+ * 失败，会把"操作成功"误报成"内核无响应"。所以空 body + 2xx 是成功。 */
 function api(path, method, body) {
-	let cmd = "curl -s --max-time 8 -X " + (method || 'GET');
+	let cmd = "curl -s --max-time 8 -X " + (method || 'GET') +
+		" -w '\\n%{http_code}'";
 
 	if (body != null)
 		cmd += " -H 'Content-Type: application/json' -d '" + body + "'";
@@ -40,12 +45,41 @@ function api(path, method, body) {
 	let raw = p.read('all') ?? '';
 	p.close();
 
-	if (raw == '')
+	/* 最后一行是 HTTP 状态码，其余是响应体 */
+	let lines = split(raw, '\n');
+	let code = '';
+	if (length(lines) > 0)
+		code = trim(lines[length(lines) - 1]);
+
+	let respBody = '';
+	if (length(lines) > 1) {
+		respBody = lines[0];
+		for (let i = 1; i < length(lines) - 1; i++)
+			respBody += '\n' + lines[i];
+	}
+
+	/* 连不上 / curl 失败：状态码为空 */
+	if (code == '')
 		return { ok: false, error: '内核无响应（可能未启动）' };
+
+	let cn = +code;
+	if (cn < 200 || cn >= 300) {
+		/* 4xx/5xx：优先解析响应体里的 message，拿不到就用状态码 */
+		try {
+			let d = json(respBody);
+			if (type(d) == 'object' && d != null && d.message != null)
+				return { ok: false, error: '' + d.message };
+		} catch (e) { /* 响应体不是 JSON，忽略 */ }
+		return { ok: false, error: 'HTTP ' + code };
+	}
+
+	/* 2xx：空 body（204）直接当成功，不解析 */
+	if (trim(respBody) == '')
+		return { ok: true, data: {} };
 
 	let d;
 	try {
-		d = json(raw);
+		d = json(respBody);
 	} catch (e) {
 		return { ok: false, error: '返回内容不是 JSON' };
 	}
@@ -290,17 +324,43 @@ const methods = {
 		}
 	},
 
-	/* 立即更新订阅（传 name 只更新一个，不传则全部） */
+	/* 立即更新订阅（传 name 只更新一个，不传则全部）。
+	 * mihomo 没有批量更新端点（PUT /providers/proxies 返回 405），
+	 * 全部更新要先列出所有 provider，再逐个 PUT。 */
 	update: {
 		args: { name: '' },
 		call: function(req) {
 			let name = req.args.name ?? '';
-			let path = (name != '')
-				? '/providers/proxies/' + name
-				: '/providers/proxies';
 
-			let r = api(path, 'PUT');
-			return { ok: r.ok, error: r.ok ? null : r.error, provider: (name != '' ? name : 'all') };
+			/* 更新单个：直接 PUT 该 provider */
+			if (name != '') {
+				let r = api('/providers/proxies/' + name, 'PUT');
+				return { ok: r.ok, error: r.ok ? null : r.error, provider: name };
+			}
+
+			/* 更新全部：先拿 provider 列表，再逐个更新。
+			 * INTERNAL 里的内部组不参与更新。 */
+			let list = api('/providers/proxies');
+			if (!list.ok) return { ok: false, error: list.error, provider: 'all' };
+
+			let names = [];
+			let provs = (list.data && list.data.providers) ? list.data.providers : {};
+			for (let k in provs) {
+				if (INTERNAL[k] != null) continue;
+				push(names, k);
+			}
+
+			let done = 0, failed = [];
+			for (let i = 0; i < length(names); i++) {
+				let r = api('/providers/proxies/' + names[i], 'PUT');
+				if (r.ok) done++;
+				else push(failed, names[i] + ':' + r.error);
+			}
+
+			if (length(failed) == 0)
+				return { ok: true, error: null, provider: 'all', updated: done };
+			return { ok: false, error: '部分更新失败（成功 ' + done + ' 个）',
+				provider: 'all', updated: done, failed: failed };
 		}
 	},
 
