@@ -10,12 +10,28 @@ STOP=10
 USE_PROCD=1
 
 PROG=/usr/bin/mihomo
+RUNTIME=/tmp/mihomo-bin
+GZ=/etc/mihomo/mihomo.gz
 CONF_DIR=/etc/mihomo
 CONF=$CONF_DIR/config.yaml
 
 start_service() {
-	[ -x "$PROG" ] || {
-		logger -t mihomo "binary missing: $PROG"
+	# /tmp 是 tmpfs，重启必空：从 overlay 里的 gzip 存档解压出运行文件。
+	# 这样 overlay 只占 19.7MB 压缩包，而不是 55MB 解压文件。
+	if [ ! -x "$RUNTIME" ]; then
+		[ -f "$GZ" ] || {
+			logger -t mihomo "二进制存档缺失：$GZ，请先执行 /usr/libexec/mihomo-fetch"
+			return 1
+		}
+		gunzip -c "$GZ" > "$RUNTIME.new" 2>/dev/null || {
+			logger -t mihomo "解压失败：$GZ"
+			return 1
+		}
+		chmod 755 "$RUNTIME.new"
+		mv "$RUNTIME.new" "$RUNTIME"
+	fi
+	[ -x "$RUNTIME" ] || {
+		logger -t mihomo "binary missing: $RUNTIME"
 		return 1
 	}
 	[ -f "$CONF" ] || {
@@ -24,7 +40,7 @@ start_service() {
 	}
 
 	procd_open_instance
-	procd_set_param command "$PROG" -d "$CONF_DIR" -f "$CONF"
+	procd_set_param command "$RUNTIME" -d "$CONF_DIR" -f "$CONF"
 	procd_set_param respawn 3600 5 5
 	procd_set_param stdout 1
 	procd_set_param stderr 1

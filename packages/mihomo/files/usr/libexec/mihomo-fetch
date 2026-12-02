@@ -18,6 +18,11 @@ VERSION="${MIHOMO_VERSION:-v1.19.34}"
 ARCH=aarch64
 FILE="mihomo-linux-arm64-${VERSION}.gz"
 TMP=/tmp/mihomo-dl
+# 镜像压缩版存 overlay（约 19.7MB），运行版解压到 tmpfs。
+# 原来直接把 55MB 解压文件写进 /usr/bin，overlay 只剩 10MB，
+# 这台板子的 UBI 又没有空闲卷可以挪（2026-12-02 实测）。
+GZ=/etc/mihomo/mihomo.gz
+RUNTIME=/tmp/mihomo-bin
 BIN=/usr/bin/mihomo
 
 URLS="
@@ -27,9 +32,9 @@ https://gh-proxy.org/https://github.com/MetaCubeX/mihomo/releases/download/${VER
 https://ghfast.top/https://github.com/MetaCubeX/mihomo/releases/download/${VERSION}/${FILE}
 "
 
-# 已经在跑就不重复下载（升级时手动删掉 /usr/bin/mihomo）
-if [ -x "$BIN" ] && [ "${1:-}" != "--force" ]; then
-	echo "mihomo 已存在：$($BIN -v 2>/dev/null | head -1)"
+# 已有压缩存档 + 本次运行文件都在，就不重复下载
+if [ -f "$GZ" ] && [ -x "$RUNTIME" ] && [ "${1:-}" != "--force" ]; then
+	echo "mihomo 已存在：$($RUNTIME -v 2>/dev/null | head -1)"
 	echo "需要重装请加 --force"
 	exit 0
 fi
@@ -58,10 +63,19 @@ done
 	exit 1
 }
 
-echo "解压到 $BIN ..."
-gunzip -c "$TMP.gz" > "$BIN.new"
-chmod 755 "$BIN.new"
-mv "$BIN.new" "$BIN"
-rm -f "$TMP.gz"
+echo "存档到 $GZ ..."
+mkdir -p /etc/mihomo
+mv "$TMP.gz" "$GZ"
 
-echo "完成：$($BIN -v 2>/dev/null | head -1)"
+echo "解压到 $RUNTIME（tmpfs，不占 overlay）..."
+gunzip -c "$GZ" > "$RUNTIME.new"
+chmod 755 "$RUNTIME.new"
+mv "$RUNTIME.new" "$RUNTIME"
+
+# 兼容老的调用路径：/usr/bin/mihomo 指向 tmpfs 上的运行文件
+if [ ! -L "$BIN" ]; then
+	rm -f "$BIN"
+	ln -s "$RUNTIME" "$BIN"
+fi
+
+echo "完成：$($RUNTIME -v 2>/dev/null | head -1)"

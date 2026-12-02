@@ -469,12 +469,38 @@ const methods = {
 		args: { name: '' },
 		call: function(req) {
 			let name = req.args.name ?? '';
-			let path = (name != '')
-				? '/providers/proxies/' + name + '/healthcheck'
-				: '/providers/proxies';
 
-			let r = api(path, (name != '') ? 'GET' : 'PUT');
-			return { ok: r.ok, error: r.ok ? null : r.error };
+			/* mihomo 的 /providers/proxies 只收 GET —— 原来"全量测速"发的是
+			 * PUT /providers/proxies，内核直接回 405（2026-12-02 实测：
+			 * PUT→405、GET→200、GET /providers/proxies/PROXY/healthcheck→204）。
+			 * 单个 provider 走它自己的 healthcheck；全量则先 GET 列表拿到名字，
+			 * 再逐个 GET healthcheck，把失败的名字带回去。 */
+			if (name != '') {
+				let r = api('/providers/proxies/' + name + '/healthcheck', 'GET');
+				return { ok: r.ok, error: r.ok ? null : r.error, name: name };
+			}
+
+			let list = api('/providers/proxies', 'GET');
+			if (!list.ok) return { ok: false, error: list.error };
+
+			let names = [];
+			if (type(list.data) == 'object' && type(list.data.providers) == 'object')
+				for (let k in list.data.providers)
+					push(names, k);
+			if (length(names) == 0)
+				return { ok: false, error: '没有可测的代理提供者' };
+
+			let bad = [];
+			for (let n in names) {
+				let r = api('/providers/proxies/' + n + '/healthcheck', 'GET');
+				if (!r.ok) push(bad, n + ': ' + (r.error ?? '失败'));
+			}
+			return {
+				ok: (length(bad) == 0),
+				error: (length(bad) > 0) ? join('; ', bad) : null,
+				name: '',
+				count: length(names)
+			};
 		}
 	},
 
