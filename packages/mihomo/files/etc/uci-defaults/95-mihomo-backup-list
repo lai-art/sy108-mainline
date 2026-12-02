@@ -1,0 +1,15 @@
+#!/bin/sh
+# 首次启动把需要跨升级保留的目录写进 /etc/sysupgrade.conf。
+# 不直接用自己的 /etc/sysupgrade.conf 覆盖：那是 base-files 的 conffile，
+# 覆盖会和系统包打架，而且用户可能已经在界面上编辑过（维护 → 保留配置）。
+# 追加 + 去重，重复执行安全。
+[ -n "$IPKG_INSTROOT" ] && exit 0
+
+f=/etc/sysupgrade.conf
+[ -f "$f" ] || : > "$f"
+
+for p in /etc/mihomo/ /etc/udx-netusage/; do
+	grep -qxF "$p" "$f" 2>/dev/null || echo "$p" >> "$f"
+done
+
+exit 0

@@ -11,6 +11,32 @@ include $(INCLUDE_DIR)/package.mk
 
 Build/Prepare = $(call SY108/Prepare,$(PKG_BUILD_DIR))
 
+# 内核二进制：GitHub Release 就是一个 gzip 单文件，不是 tar 包，套不进 OpenWrt
+# 默认的 PKG_SOURCE 解包流程，所以在 Prepare 里自己下、自己校验、自己解压。
+# 下到 DL_DIR 里做缓存，重复构建不再走网络；hash 对不上直接失败，不装可疑文件。
+# gh-proxy 是备用源：CI 里直连 GitHub 偶尔会断。
+MIHOMO_ASSET:=mihomo-linux-arm64-$(PKG_VERSION).gz
+MIHOMO_URL:=https://github.com/MetaCubeX/mihomo/releases/download/$(PKG_VERSION)/$(MIHOMO_ASSET)
+MIHOMO_SHA256:=daaf78a6240a282cdfd75bcbf98fe321f6bd52765cc29e79f344191198f0b50f
+MIHOMO_GZ:=$(DL_DIR)/$(MIHOMO_ASSET)
+
+define Build/Prepare
+	$(call SY108/Prepare,$(PKG_BUILD_DIR))
+	$(INSTALL_DIR) $(DL_DIR)
+	if [ ! -s $(MIHOMO_GZ) ]; then \
+		echo "== 下载 $(MIHOMO_ASSET)"; \
+		( curl -fL --retry 3 --connect-timeout 20 -o $(MIHOMO_GZ).part $(MIHOMO_URL) || \
+		  curl -fL --retry 3 --connect-timeout 20 -o $(MIHOMO_GZ).part https://gh-proxy.com/$(MIHOMO_URL) || \
+		  wget -q -O $(MIHOMO_GZ).part $(MIHOMO_URL) || \
+		  wget -q -O $(MIHOMO_GZ).part https://gh-proxy.com/$(MIHOMO_URL) ) || \
+			{ rm -f $(MIHOMO_GZ).part; echo "mihomo: 二进制下载失败" >&2; exit 1; }; \
+		mv $(MIHOMO_GZ).part $(MIHOMO_GZ); \
+	fi
+	echo "$(MIHOMO_SHA256)  $(MIHOMO_GZ)" | sha256sum -c - || { rm -f $(MIHOMO_GZ); exit 1; }
+	gunzip -c $(MIHOMO_GZ) > $(PKG_BUILD_DIR)/mihomo.bin
+	chmod 755 $(PKG_BUILD_DIR)/mihomo.bin
+endef
+
 # Empty on purpose — do NOT delete this block.
 #
 # 这是个"纯资源"包：只有 init 脚本 + config + 一个安装后才去下载二进制的 fetch 脚本，
@@ -28,8 +54,11 @@ define Package/mihomo
   CATEGORY:=Network
   TITLE:=Mihomo proxy core (Clash Meta) for automatic subscription based egress
   URL:=https://github.com/MetaCubeX/mihomo
-  # 不在编译期打包二进制：镜像分区只有 14MB，静态二进制 55MB 放不进去。
-  # 装到 overlay 由安装后脚本按需下载，用户可自行决定要不要装。
+  # 二进制内置进镜像（Build/Prepare 里下载解压，install 段装到 /usr/bin）。
+  # 旧做法是运行时下载 gz 到 overlay、每次启动解压 55MB 到 /tmp（tmpfs = 内存），
+  # 在一台 203MB 内存的机器上白占 56MB。实测 rootfs 卷容量 48.1MB、squashfs
+  # 只用了 14.6MB，装得下（旧注释写的"分区只有 14MB"是错的，那只是当前用量）。
+  # curl + ca-bundle 仍然要：订阅拉取和 /usr/libexec/mihomo-fetch 热更新都靠它。
   DEPENDS:=+curl +ca-bundle
 endef
 
@@ -38,24 +67,26 @@ define Package/mihomo/conffiles
 endef
 
 define Package/mihomo/install
-	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/mihomo/rules $(1)/usr/libexec
+	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/mihomo/rules $(1)/usr/libexec $(1)/usr/bin $(1)/etc/uci-defaults
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/packages/mihomo/files/etc/init.d/mihomo $(1)/etc/init.d/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/packages/mihomo/files/usr/libexec/mihomo-fetch $(1)/usr/libexec/
+	# 内核本体：squashfs 里是压缩存的，运行时直接 mmap 执行，不再解压到 /tmp。
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/mihomo.bin $(1)/usr/bin/mihomo
 	$(INSTALL_CONF) $(PKG_BUILD_DIR)/packages/mihomo/files/etc/mihomo/config.yaml $(1)/etc/mihomo/
-	# 分流表：3328 条国内域名，约 50KB。不放 conffiles —— 它属于规则数据，
-	# 每次升级都该跟着包走；用户自己的配置只在 config.yaml 里。
+	# 分流表：3328 条国内域名，约 116KB。不放 conffiles —— 它属于规则数据，
+	# 每次升级都该跟着包走；用户自己的配置在 config.yaml 和 uci 里。
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/packages/mihomo/files/etc/mihomo/rules/cn-domain.txt $(1)/etc/mihomo/rules/
+	# 首次启动把代理/流量统计的目录加进 sysupgrade 保留列表，
+	# 否则升级后订阅源、分流规则、流量统计全丢。
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/packages/mihomo/files/etc/uci-defaults/95-mihomo-backup-list $(1)/etc/uci-defaults/
 endef
 
 define Package/mihomo/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
-# 二进制不在包里，首次安装后拉一次。失败只提示不报错，
-# 因为离线环境装包也会走到这里。
-if [ ! -x /usr/bin/mihomo ]; then
-	/usr/libexec/mihomo-fetch >/dev/null 2>&1 || \
-		echo "mihomo: 内核未安装，请联网后执行 /usr/libexec/mihomo-fetch"
-fi
+# 二进制随包走，不再联网下载。只有用户手动删掉 /usr/bin/mihomo 时才提示。
+[ -x /usr/bin/mihomo ] || \
+	echo "mihomo: /usr/bin/mihomo 缺失，可执行 /usr/libexec/mihomo-fetch 重新获取"
 /etc/init.d/mihomo enable
 exit 0
 endef
