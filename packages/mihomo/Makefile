@@ -38,10 +38,13 @@ define Package/mihomo/conffiles
 endef
 
 define Package/mihomo/install
-	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/mihomo $(1)/usr/libexec
+	$(INSTALL_DIR) $(1)/etc/init.d $(1)/etc/mihomo/rules $(1)/usr/libexec
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/packages/mihomo/files/etc/init.d/mihomo $(1)/etc/init.d/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/packages/mihomo/files/usr/libexec/mihomo-fetch $(1)/usr/libexec/
 	$(INSTALL_CONF) $(PKG_BUILD_DIR)/packages/mihomo/files/etc/mihomo/config.yaml $(1)/etc/mihomo/
+	# 分流表：3328 条国内域名，约 50KB。不放 conffiles —— 它属于规则数据，
+	# 每次升级都该跟着包走；用户自己的配置只在 config.yaml 里。
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/packages/mihomo/files/etc/mihomo/rules/cn-domain.txt $(1)/etc/mihomo/rules/
 endef
 
 define Package/mihomo/postinst
