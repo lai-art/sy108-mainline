@@ -102,7 +102,10 @@ function enabled() {
 /* 用 grep -c 而不是 pgrep：busybox 不保证有 pgrep。
  * [m]ihomo 的方括号技巧避免匹配到 grep 自己。 */
 function running() {
-	let p = popen('ps w | grep -c "[m]ihomo -d"', 'r');
+	/* 二进制挪到 /tmp/mihomo-bin 后进程名里的 "mihomo -d" 变成了
+	 * "mihomo-bin -d"，原来的匹配会让 status 误报 running:false，
+	 * 前端于是显示「内核版本 — / 节点列表 0 条」（2026-12-02 实测）。 */
+	let p = popen('ps w | grep -cE "[m]ihomo(-bin)? -d"', 'r');
 	let n = trim(p ? (p.read('all') ?? '0') : '0');
 	if (p) p.close();
 	return (+n || 0) > 0;
