@@ -1,0 +1,78 @@
+mixed-port: 7890
+allow-lan: false
+bind-address: 127.0.0.1
+mode: rule
+log-level: warning
+ipv6: true
+external-controller: 127.0.0.1:9090
+secret: ''
+profile:
+  store-selected: true
+
+dns:
+  enable: true
+  listen: 127.0.0.1:1053
+  ipv6: false
+  enhanced-mode: normal
+  nameserver:
+  - 223.5.5.5
+  - 119.29.29.29
+  default-nameserver:
+  - 223.5.5.5
+
+# 关键：让 mihomo 自己下载并解析订阅。
+# 它原生支持 clash 格式订阅（顶层有 proxies: 的 YAML），
+# 会自动合并、去重、做健康检查 —— 不需要外部脚本切 YAML。
+proxy-providers:
+  ermao:
+    type: http
+    url: https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/clash.yml
+    path: ./providers/ermao.yaml
+    interval: 43200
+    health-check:
+      enable: true
+      url: http://www.gstatic.com/generate_204
+      interval: 600
+      lazy: true
+      timeout: 5000
+  free18:
+    type: http
+    url: https://raw.githubusercontent.com/free18/v2ray/main/c.yaml
+    path: ./providers/free18.yaml
+    interval: 43200
+    health-check:
+      enable: true
+      url: http://www.gstatic.com/generate_204
+      interval: 600
+      lazy: true
+      timeout: 5000
+
+proxy-groups:
+- name: PROXY
+  type: select
+  proxies:
+  - 自动选择
+  - 手动选择
+  - DIRECT
+- name: 自动选择
+  type: url-test
+  use:
+  - ermao
+  - free18
+  url: http://www.gstatic.com/generate_204
+  interval: 300
+  tolerance: 50
+  lazy: true
+- name: 手动选择
+  type: select
+  use:
+  - ermao
+  - free18
+
+rules:
+- IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+- IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+- IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+- IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+- DOMAIN-SUFFIX,cn,DIRECT
+- MATCH,PROXY
