@@ -8,104 +8,11 @@
  * 本模块只管数据与局部空态，避免两张 banner 互相覆盖。
  */
 
-var BRANDS = {
-    china_mobile : 'China Mobile',
-    china_unicom : 'China Unicom',
-    china_telecom : 'China Telecom',
-    china_broadnet : 'China Broadnet'
-};
-var SIM_STATE = {
-    READY : {text : 'Ready', tone : 'ok'},
-    REFRESHING : {text : 'Reading the card', tone : 'warn'},
-    ABSENT : {text : 'No card', tone : 'bad'},
-    BLOCKED : {text : 'Card blocked', tone : 'bad'},
-    ERROR : {text : 'Card error', tone : 'bad'}
-};
-/* Only these events describe the card or the identity derived from it. */
-var IDENTITY_KEYS = {sim : 1, slot : 1, operator : 1, error : 1};
+/* beat = 后台每分钟的心跳，也要显示，否则用户看不出采样是否还活着 */
+var IDENTITY_KEYS = {sim : 1, slot : 1, operator : 1, error : 1, beat : 1, ipv4 : 1};
 
 function build() {
     var events = [];
-
-        /* ---- 1. what the modem reports ---- */
-        var rows = udx.table(null, [
-            [
-                _('Card state'),
-                function(d) {
-                    var state = (udx.cellular(d).sim || {}).state;
-                    var info = SIM_STATE[state];
-                    return {
-                        text : info ? _(info.text) : (state || _('No card')),
-                        tone : info ? info.tone : 'neutral'
-                    };
-                },
-                null,
-                function(v) {
-                    return udx.pill(v ? v.text : null, v ? v.tone : 'neutral');
-                }
-            ],
-            [
-                _('Slot'),
-                function(d) {
-                    var slot = (udx.cellular(d).physical_sim || {}).slot;
-                    return (slot === null || slot === undefined) ? _('No card')
-                                                                 : 'SIM ' + (slot + 1);
-                }
-            ],
-            [
-                'ICCID',
-                function(d) {
-                    var c = udx.cellular(d);
-                    return ((c.sim || {}).state === 'READY' && c.iccid) || null;
-                },
-                null,
-                function(v) {
-                    return udx.reveal(v) || E('span', {}, '—');
-                }
-            ],
-            [
-                'IMSI',
-                function(d) {
-                    var c = udx.cellular(d);
-                    return ((c.sim || {}).state === 'READY' && c.imsi) || null;
-                },
-                null,
-                function(v) {
-                    return udx.reveal(v) || E('span', {}, '—');
-                }
-            ],
-            [
-                _('Operator'),
-                function(d) {
-                    var c = udx.cellular(d), op = c.operator || {};
-                    if (BRANDS[op.brand])
-                        return _(BRANDS[op.brand]);
-                    return op.name || op.short_name || null;
-                }
-            ],
-            [
-                _('Home network'),
-                function(d) {
-                    return udx.cellular(d).home_plmn;
-                }
-            ],
-            [
-                _('Last identified'),
-                function(d) {
-                    var c = udx.cellular(d), now = c.uptime, at = c.modem_info_uptime;
-                    if (now === null || now === undefined || at === null || at === undefined)
-                        return null;
-                    return udx.ageText(Math.max(0, Number(now) - Number(at)));
-                }
-            ]
-        ]);
-        /* A card that is missing or unreadable is not "seven dashes": say what
-         * is wrong and what to do about it in one place. */
-        var empty = E('div', {class : 'udx-empty', hidden : true});
-        var emptyTitle = E('div', {style : 'font-weight:600;margin-bottom:4px'});
-        var emptyBody = E('div', {});
-        empty.appendChild(emptyTitle);
-        empty.appendChild(emptyBody);
 
         /* ---- 2. recent identity events ---- */
         var recordList = udx.list([
@@ -125,52 +32,27 @@ function build() {
             return r.key + ':' + r.text + ':' + r.time;
         }, false);
         var noRecords = E('div', {class : 'udx-empty'},
-                          _('No card activity seen since this page was opened. Swapping the card now would show up here.'));
-        var records = udx.panel(_('Recent card activity'),
-                                _('Collected while this page is open'));
+                          _('还没有读卡记录。换卡、切换卡槽或运营商变化会记在这里。'));
+        /* 说明改成后端口径：cron 每分钟采样，页面没开时也在记录 */
+        var records = udx.panel(_('最近读卡记录'),
+                                _('后台每分钟记录，未打开本页时也在收集'));
 
         /* ---- 3. the only action ---- */
-        var actions = udx.panel(_('Re-identify'));
+        var actions = udx.panel(_('重新读取卡信息'));
         actions.body.appendChild(
             E('div', {class : 'udx-note', style : 'opacity:1;margin-bottom:8px'},
-              _('Inserting or swapping a card does not always make the modem re-read it. Re-identifying would close the radio, re-read the card and open the radio again, which drops the network for about ten seconds.')));
-        var reidentify =
-            E('button',
-              {
-                  type : 'button',
-                  'class' : 'cbi-button cbi-button-action',
-                  disabled : true,
-                  title : _('This firmware build has no modem re-attach entry point yet, so re-identification cannot be triggered from the web interface. Remove and reinsert the card, or reboot the device.')
-              },
-              _('Re-identify now'));
+              _('插卡或换卡后，模组不一定会刷新卡信息。此操作重新读取卡信息，不会断开数据连接；它不能强制重新附着网络。如果卡仍无法识别，请重新插拔或重启设备。')));
+        /* 后端没有 modem re-attach / CFUN 循环的入口，不能做真正的「重新识别」。
+           用已有的 udx.cellular.refresh 重新读卡：按钮可用，且文案说清边界。 */
+        var reidentify = udx.button(_('重新读取'), function() {
+            return udx.execute('refresh', {});
+        });
         actions.foot.hidden = false;
         actions.foot.appendChild(reidentify);
 
+        /* 识别字段（卡状态/ICCID/IMSI/运营商…）已由数据看板信号环面板直接渲染，
+           这里不再维护第二份表格，只负责事件列表。 */
         function update(d, allEvents) {
-            var c = udx.cellular(d), sim = c.sim || {}, state = sim.state;
-            var info = SIM_STATE[state], ready = (state === 'READY');
-
-            /* banner 由数据看板 paintBanner() 统一处理，本模块只更新数据 */
-            rows.update(d);
-
-            /* Anything short of READY means there is no identity to show, so the
-             * table is replaced by a sentence instead of seven dashes. */
-            var nothing = !ready;
-            empty.hidden = !nothing;
-            rows.node.hidden = nothing;
-            if (nothing) {
-                emptyTitle.textContent =
-                    (state === 'REFRESHING') ? _('Waiting for the card')
-                    : (state === 'ABSENT' || !state) ? _('No SIM card detected')
-                                                     : _(info ? info.text : 'Card error');
-                emptyBody.textContent =
-                    (state === 'REFRESHING')
-                        ? _('The modem is reading the card. This normally takes a few seconds; the details appear here as soon as it finishes.')
-                    : (state === 'ABSENT' || !state)
-                        ? _('Insert a SIM card into the slot printed on the label, then wait about ten seconds. If a card is already inserted, take it out and put it back in.')
-                        : _('The card is present but the modem cannot read its identity. Power the device off and reseat the card; if the problem persists the card itself may have failed.');
-            }
-
             events = (allEvents || udx.accumulateEvents(d)).filter(function(e) {
                 return !!IDENTITY_KEYS[e.key];
             });
@@ -182,8 +64,6 @@ function build() {
     records.body.appendChild(recordList.node);
 
     return {
-        rows : rows,
-        empty : empty,
         records : records,
         actions : actions,
         update : update

@@ -565,6 +565,26 @@ return view.extend({
             }));
             var page = E('div', {}, [ E('h2', {}, _('Hardware and platform')), tabs, error ]);
             ui.tabs.initTabGroup(tabs.childNodes);
+            /* 支持 ?tab=usb / ?tab=cpu 等直接定位到某个标签页。
+             * LuCI 的 tab 只把「当前索引」记在 session 里，不认 URL，所以这里
+             * 在初始化之后按 id 找到对应 tab 按钮点一下（等同用户手动点击）。 */
+            (function() {
+                var m = /[?&]tab=([a-z0-9_-]+)/i.exec(window.location.search || '');
+                if (!m)
+                    return;
+                var idx = -1;
+                registry.forEach(function(p, i) {
+                    if (p.id === m[1].toLowerCase())
+                        idx = i;
+                });
+                if (idx < 0)
+                    return;
+                var menu = tabs.previousSibling;
+                var link = menu && menu.querySelector
+                    ? menu.querySelectorAll('li > a')[idx] : null;
+                if (link)
+                    link.click();
+            })();
             return page;
         });
     },

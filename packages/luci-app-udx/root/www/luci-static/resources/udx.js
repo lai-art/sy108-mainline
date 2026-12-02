@@ -17,6 +17,25 @@ function call(operation, args) {
         .apply(null, fields.map(function(key) { return args[key]; }));
 }
 var cellStatusRPC = rpc.declare({object: 'udx.cellular', method: 'status', expect: {'': {}}, reject: true});
+/* 后台 cron(/usr/libexec/udx-event-logger) 把 SIM/网络变化写到 /tmp/udx-sim-events.log，
+ * 页面没打开时也在记录。这里读出来，合并成 cellular.events 交给 accumulateEvents。 */
+var eventLogRPC = rpc.declare({object: 'file', method: 'read',
+    params: ['path'], expect: {'': {}}, reject: true});
+/* 日志由 cron 每分钟才更新一次，没必要跟着 5 秒一次的状态轮询去读文件。
+ * 这里缓存 30 秒，既不会错过变化，也把文件 IO 降到原来的 1/6。 */
+var EVENT_LOG_TTL = 30000;
+var eventLogCache = {at : 0, data : null};
+function eventLog() {
+    var now = Date.now();
+    if (eventLogCache.data !== null && (now - eventLogCache.at) < EVENT_LOG_TTL)
+        return Promise.resolve(eventLogCache.data);
+    return L.resolveDefault(eventLogRPC('/tmp/udx-sim-events.log'), {})
+        .then(function(r) {
+            eventLogCache.at = now;
+            eventLogCache.data = r;
+            return r;
+        });
+}
 var historyRPC = rpc.declare({object: 'udx.cellular', method: 'sms_history_status', expect: {'': {}}, reject: true});
 var smsRPC = rpc.declare({object: 'udx.cellular', method: 'sms_status', expect: {'': {}}, reject: true});
 var apnRPC = rpc.declare({object: 'udx.cellular', method: 'apn_status', expect: {'': {}}, reject: true});
@@ -582,12 +601,45 @@ function cellular(status) {
     return (status && status.cellular) || status || {};
 }
 function servingCell(status) {
-    var cells = cellular(status).cells || [];
-    return cells.filter(function(x) {
-        return x.serving;
-    }).sort(function(a, b) {
+    var c = cellular(status), cells = c.cells || [];
+    function preferNr(a, b) {
         return a.rat === 'nr' ? -1 : 1;
-    })[0] || null;
+    }
+    var direct = cells.filter(function(x) {
+        return x.serving;
+    }).sort(preferNr)[0];
+    if (direct)
+        return direct;
+
+    /* 模组返回的 serving 标记是间歇性的：同一条小区这一轮标 true、下一轮可能
+     * 全标 false，看板就会整片显示「不可用」。只有确认已注册时才兜底，
+     * 否则脱网时会把邻区当成服务小区，变成假信号。
+     *
+     * 兜底 1：用 registration.cell_id 匹配。registration 给的是 "09CA3002"，
+     * 小区列表给的是 "C09CA3002"，后 8 位一致，按末 8 位比。 */
+    if (c.registration && c.registration.registered) {
+        var want = String(c.registration.cell_id || '').toUpperCase();
+        if (want) {
+            var hit = cells.filter(function(x) {
+                var id = String(x.cell_id || '').toUpperCase();
+                if (!id)
+                    return false;
+                return id === want ||
+                       (id.length >= 8 && want.length >= 8 && id.slice(-8) === want.slice(-8));
+            }).sort(preferNr)[0];
+            if (hit)
+                return hit;
+        }
+        /* 兜底 2：取 RSRP 最强的一条（已注册时最强的通常就是服务小区） */
+        var ranked = cells.filter(function(x) {
+            return typeof x.rsrp === 'number' && isFinite(x.rsrp);
+        }).sort(function(a, b) {
+            return b.rsrp - a.rsrp;
+        });
+        if (ranked.length)
+            return ranked[0];
+    }
+    return null;
 }
 function sessionReadonly() {
     try {
@@ -1101,7 +1153,8 @@ function getStatus() {
     return Promise
         .all([ statusRPC(), L.resolveDefault(systemRPC(), {}), L.resolveDefault(boardRPC(), {}),
                L.resolveDefault(cellStatusRPC(), {available: false}), L.resolveDefault(wanRPC(), {}),
-               L.resolveDefault(wan6RPC(), {}) ])
+               L.resolveDefault(wan6RPC(), {}),
+               eventLog() ])
         .then(function(rows) {
             if (!rows[0].boot)
                 throw failure(rows[0]);
@@ -1110,6 +1163,20 @@ function getStatus() {
             rows[0].system_info = rows[1];
             rows[0].board = rows[2];
             rows[0].cellular = rows[3];
+            /* 后台持久化的读卡/网络事件。日志每行 epoch|key|text，
+               转成 accumulateEvents 认识的 {key,time,text}，时间用设备侧 epoch。 */
+            var log = rows[6] && rows[6].data;
+            if (log && !rows[3].events) {
+                var ev = [];
+                String(log).split('\n').forEach(function(line) {
+                    var p = line.split('|');
+                    if (p.length >= 3 && p[2])
+                        ev.push({key : p[1], time : Number(p[0]) > 0 ? clockText(Number(p[0]) * 1000) : p[0],
+                                 text : p.slice(2).join('|')});
+                });
+                if (ev.length)
+                    rows[3].events = ev.slice(0, EVENT_LIMIT);
+            }
             var addresses = [];
             [rows[4], rows[5]].forEach(function(network) {
                 (network['ipv6-address'] || []).forEach(function(row) {

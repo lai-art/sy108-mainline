@@ -261,6 +261,9 @@ msgstr "CDC-ECM 模式"
 msgid "CP/NV error"
 msgstr "CP/NV 错误"
 
+msgid "CPU"
+msgstr "CPU 频率"
+
 msgid "CPU clocks"
 msgstr "CPU 时钟"
 
@@ -963,8 +966,14 @@ msgstr "平台服务"
 msgid "Poor"
 msgstr "较差"
 
+msgid "QoS class"
+msgstr "QoS 等级"
+
 msgid "Quick command"
 msgstr "快捷指令"
+
+msgid "RAM used"
+msgstr "内存占用"
 
 msgid "RNDIS hardware acceleration"
 msgstr "RNDIS 硬件加速"
@@ -1371,6 +1380,9 @@ msgstr "系统分区"
 msgid "System partition, read-only image"
 msgstr "系统分区（只读镜像）"
 
+msgid "TAC / Cell"
+msgstr "TAC / 小区"
+
 msgid "Target"
 msgstr "目标平台"
 
@@ -1469,6 +1481,9 @@ msgstr "这只是估算，不是你的实际资费。"
 
 msgid "This is not a speed test: it keeps using data on purpose"
 msgstr "这不是测速：它的目的就是把流量用掉"
+
+msgid "This page has moved to "Mobile network"."
+msgstr "本页已迁移到「数据看板」。"
 
 msgid "This page has moved to \"Mobile network\"."
 msgstr "该页面已迁移到「移动网络」。"

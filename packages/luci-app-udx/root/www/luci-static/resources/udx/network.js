@@ -381,6 +381,7 @@ function buildBands(status) {
         return udx.execute('advanced_refresh', {});
     }));
 
+    var lastCells = [];   /* 上一次非空的小区列表，查询抖动时用它兜底 */
     var cellPanel = panel(_('Serving and neighbouring cells'));
     cellPanel.body.appendChild(cells.node);
     cellPanel.body.appendChild(queries);
@@ -408,7 +409,13 @@ function buildBands(status) {
         update : function(d) {
             applied.update(d);
             locks.update(d);
-            cells.update(udx.cellular(d).cells || []);
+            /* 模组的小区查询是间歇性的：这一轮可能返回空数组，下一轮又有。
+               直接 update([]) 会把整张表清空，看着像"没有小区"。
+               这里保留上一次非空结果，只有真的查到数据才替换。 */
+            var now = udx.cellular(d).cells || [];
+            if (now.length)
+                lastCells = now;
+            cells.update(now.length ? now : lastCells);
             var errors = udx.cellular(d).cell_query_errors || {};
             queries.textContent = Object.keys(errors).map(function(k) {
                 return k + ': ' + errors[k];
@@ -724,14 +731,9 @@ function buildApn(status, initialApn) {
     var providerPanel = panel(_('Carrier APNs'));
     providerPanel.body.appendChild(providerEmpty);
     providerPanel.body.appendChild(providerList.node);
-    providerPanel.foot.appendChild(actionButton(_('Read APNs'), function() {
-        return udx.execute('operator_catalog', {}).then(function(r) {
-            var rows = r.home_candidates || [];
-            providerList.update(rows);
-            providerEmpty.hidden = rows.length > 0;
-            return r;
-        });
-    }));
+    /* 这里不再建「读取」按钮：它与「当前 APN」卡里的「读取 SIM 运营商 APN」
+       调同一个 operator_catalog、填同一份 providerList，功能完全重复；
+       overview 也不挂载 providerPanel.foot，建了只是白占一个 DOM 节点。 */
 
     rebuildTemplates();
     templateList.update(templates);

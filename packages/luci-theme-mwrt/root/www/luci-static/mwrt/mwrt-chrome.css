@@ -3959,7 +3959,10 @@ html[data-darkmode="true"] .bn-range::-webkit-slider-thumb{background:#0a0a0a;bo
 .udx-feature-card {
   scroll-margin-top: 72px;
 }
-.udx-feature-card > .udx-card-b > .udx-panel-b {
+/* 数据区已被 frameBox 包了一层（.udx-card-b > .udx-frame > .udx-panel-b），
+   所以直接子代选择器不再匹配。内边距统一由 .udx-frame 提供，
+   这里把 panel 自带的那层 6px/15px 去掉，否则框内会多出一圈留白。 */
+.udx-feature-card .udx-frame > .udx-panel-b {
   padding: 0;
   min-width: 0;
 }
@@ -3977,4 +3980,124 @@ html[data-darkmode="true"] .bn-range::-webkit-slider-thumb{background:#0a0a0a;bo
 /* 独立「网络面板」页：iframe 铺满，沿用原 burnPanel 的内联尺寸 */
 .udx-network-panel .bn-embed {
   width: 100%;
+}
+
+/* ── G. 数据看板固定两列 ───────────────────────────────────────
+ * udx.js 默认三列（<1100px 两列、<680px 单列）；合并进来的功能卡片
+ * 需要更稳定的两列阅读宽度，这里显式覆盖，wide 卡（信号环/磁盘）仍跨整行。 */
+:root:not(#mwrt-nope) .udx-cards-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (max-width: 900px) {
+  :root:not(#mwrt-nope) .udx-cards-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ── H. 信号环卡合并识别/注册字段后收紧行距 ───────────────────
+ * 左右面板从 6 行涨到 10/8 行，行高压到 3px 让它保持一屏可读；
+ * 值列放宽到 62%，长 ICCID/IMEI 才不会过早省略。 */
+:root:not(#mwrt-nope) .udx-ring-panel .udx-kv {
+  padding: 3px 0;
+  font-size: 12px;
+}
+:root:not(#mwrt-nope) .udx-ring-panel .udx-kv-v {
+  font-size: 12.5px;
+  max-width: 62%;
+}
+
+/* ── I. APN 目录合并卡：两段之间有分隔 ───────────────────────── */
+:root:not(#mwrt-nope) .udx-apn-segment + .udx-apn-segment {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--udx-line);
+}
+:root:not(#mwrt-nope) .udx-apn-seg-t {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--udx-text2);
+  margin-bottom: 6px;
+}
+
+/* ── J. 放大信号环，压缩左右空白 ─────────────────────────────────
+ * 原环 172px + gap 22px，合并识别/注册字段后左右列变宽，中间显得空。
+ * 环放大到 224px、gap 收到 12px，中心数值同步放大。 */
+:root:not(#mwrt-nope) .udx-ring-cell { gap: 12px; }
+:root:not(#mwrt-nope) .udx-ring,
+:root:not(#mwrt-nope) .udx-ring-svg {
+  width: 224px;
+  height: 224px;
+}
+:root:not(#mwrt-nope) .udx-ring-value { font-size: 36px; }
+:root:not(#mwrt-nope) .udx-ring-unit { font-size: 13px; }
+:root:not(#mwrt-nope) .udx-ring-level { font-size: 13px; margin-top: 7px; }
+:root:not(#mwrt-nope) .udx-ring-sub { font-size: 11px; }
+@media (max-width: 900px) {
+  :root:not(#mwrt-nope) .udx-ring,
+  :root:not(#mwrt-nope) .udx-ring-svg {
+    width: 190px;
+    height: 190px;
+  }
+  :root:not(#mwrt-nope) .udx-ring-value { font-size: 30px; }
+}
+
+/* ── K. 指标带：IPv6 单行显示，名称居中于数值 ───────────────────
+ * 第二条带现在是 6 项（设备运行时间已移除，与会话时长重复）。
+ * IPv6 地址最长，给双倍列宽；名称与数值都居中，标签落在数值正上方。 */
+:root:not(#mwrt-nope) .udx-hub-strip-2 {
+  /* 7 项：IPv4/IPv6 地址、DNS、两个延时、会话时长、USB 速度。
+     IPv6 最长给 2fr，USB 的「480 Mbps · USB 2.0」次长给 1.5fr。 */
+  grid-template-columns: 1fr 2fr 1fr .85fr .85fr .95fr 1.9fr;
+}
+:root:not(#mwrt-nope) .udx-hub-strip .udx-kv {
+  align-items: center;
+  text-align: center;
+}
+:root:not(#mwrt-nope) .udx-hub-strip .udx-kv-v {
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: normal;
+}
+:root:not(#mwrt-nope) .udx-hub-strip-2 .udx-kv:nth-child(2) .udx-kv-v {
+  font-size: 11.5px;
+}
+@media (max-width: 1100px) {
+  :root:not(#mwrt-nope) .udx-hub-strip-2 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* ── L. 卡片内数据区圆角框 ─────────────────────────────────────
+ * 框本身由 overview.js 的 frameBox() 以内联样式写入，规格与 main.css 里
+ * 原生 .cbi-section 一致（同样的 --hairline / --radius-base / --spacing /
+ * --surface / --app-shadow-sm）。这里只做两件收尾的事。 */
+
+/* 1) frameBox 里如果本来就是一个 .cbi-section（udx.table 生成的），
+ *    外层框已经提供了同样的边框/底色/投影，内层必须退让，否则框套框。 */
+:root:not(#mwrt-nope) .udx-frame .cbi-section {
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  margin: 0 !important;
+}
+/* 2) 内层表格不再画第二条分隔边框 */
+:root:not(#mwrt-nope) .udx-frame .cbi-section > .table {
+  border: 0 !important;
+}
+
+/* USB 那格可点击：跳到「硬件 → USB」改模式 */
+:root:not(#mwrt-nope) .udx-hub-strip-2 .udx-kv-link {
+  cursor: pointer;
+  border-radius: 6px;
+  transition: background .15s ease;
+}
+:root:not(#mwrt-nope) .udx-hub-strip-2 .udx-kv-link:hover {
+  background: var(--udx-line);
+}
+:root:not(#mwrt-nope) .udx-hub-strip-2 .udx-kv-link:hover .udx-kv-v {
+  text-decoration: underline;
 }

@@ -25,7 +25,7 @@
   }
  },
  "admin/udx/panel": {
-  "title": "Network panel",
+  "title": "网络面板",
   "order": 20,
   "action": {
    "type": "view",
