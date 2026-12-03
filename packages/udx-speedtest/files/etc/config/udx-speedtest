@@ -25,6 +25,20 @@ config defaults 'defaults'
 
 # The five nodes that answered on 2026-11-11 are listed first. The two that did
 # not are kept with enabled '0' so the reason stays visible in the UI.
+#
+# 2026-12-03: every node below that produced a good number is under 5 MB, so a
+# run spends most of its time in TLS handshakes rather than transferring: 和彩云
+# is a 1.1 MB PNG, and 8 threads re-downloading it managed 0.40 MB/s while the
+# same link did 2.49 MB/s single-threaded on a 283 MB file.  A speed test needs
+# a payload large enough to stay inside one connection, so the Tencent CDN
+# installer (283 MB) is listed first and is what the panel uses by default.
+config node 'tsinghua_iso'
+	option name '清华 TUNA'
+	option group 'carrier'
+	option group_label '运营商'
+	option url 'https://mirrors.tuna.tsinghua.edu.cn/ubuntu-releases/24.04/ubuntu-24.04.5-live-server-amd64.iso'
+	option enabled '1'
+	option note '2026-12-03: 4.0 GB Ubuntu ISO, 200 direct, 2.06 MB/s on n28'
 
 config node 'cloudflare'
 	option name 'Cloudflare Speed'
