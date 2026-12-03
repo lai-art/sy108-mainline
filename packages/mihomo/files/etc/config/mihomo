@@ -39,17 +39,17 @@ config dns 'dns'
 	option redirect '0'
 
 # ---------- 订阅源 ----------
-config source 'ermao'
-	option name 'ermao'
-	option url 'https://raw.githubusercontent.com/ermaozi/get_subscribe/main/subscribe/clash.yml'
-	option interval '43200'
-	option enabled '1'
-
-config source 'free18'
-	option name 'free18'
-	option url 'https://raw.githubusercontent.com/free18/v2ray/main/c.yaml'
-	option interval '43200'
-	option enabled '1'
+# 出厂不带任何预置订阅源。理由：预置的公开源随时会失效，装完系统看到一堆
+# 连不上的节点只会让人困惑；更重要的是，未经用户同意就把流量往第三方节点
+# 送是不合适的。需要时在「代理 → 订阅源」里自己添加 Clash 格式 YAML 地址。
+#
+# 添加后由 uci 管：name / url / interval / enabled 四个字段。
+#
+# config source 'my_sub'
+# 	option name 'my_sub'
+# 	option url 'https://example.com/sub.yaml'
+# 	option interval '43200'
+# 	option enabled '1'
 
 # ---------- 自定义分流 ----------
 # 界面「分流规则」里加进来的条目。示例（默认注释掉）：
