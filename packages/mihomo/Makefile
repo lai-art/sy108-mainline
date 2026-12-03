@@ -89,7 +89,10 @@ define Package/mihomo/install
 	$(INSTALL_CONF) $(PKG_BUILD_DIR)/packages/mihomo/files/etc/config/mihomo $(1)/etc/config/
 	# 内核本体：squashfs 里是压缩存的，运行时直接 mmap 执行，不再解压到 /tmp。
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/mihomo.bin $(1)/usr/bin/mihomo
-	$(INSTALL_CONF) $(PKG_BUILD_DIR)/packages/mihomo/files/etc/mihomo/config.yaml $(1)/etc/mihomo/
+	# 注意：**不打包 config.yaml**。
+	# 它由 mihomo-gen 从 uci 生成，固件里带一份就等于预置了订阅源和节点 ——
+	# 刷完机内核直接读它就通了，用户根本没添加过任何源。
+	# 现在出厂就是「没有配置、没有源、没有节点」，第一次加源时才生成第一份。
 	# 分流表：3328 条国内域名，约 116KB。不放 conffiles —— 它属于规则数据，
 	# 每次升级都该跟着包走；用户自己的配置在 config.yaml 和 uci 里。
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/packages/mihomo/files/etc/mihomo/rules/cn-domain.txt $(1)/etc/mihomo/rules/
@@ -104,7 +107,13 @@ define Package/mihomo/postinst
 # 二进制随包走，不再联网下载。只有用户手动删掉 /usr/bin/mihomo 时才提示。
 [ -x /usr/bin/mihomo ] || \
 	echo "mihomo: /usr/bin/mihomo 缺失，可执行 /usr/libexec/mihomo-fetch 重新获取"
-/etc/init.d/mihomo enable
+# 出厂不自启：代理必须先有订阅源才有意义，刷完系统直接开机会是一个没有节点的空壳。
+# 升级场景例外 —— 已经有订阅源说明用户在用它，保持自启，别让人升级完突然断网。
+if uci -q show mihomo 2>/dev/null | grep -q "=source"; then
+	/etc/init.d/mihomo enable
+else
+	/etc/init.d/mihomo disable
+fi
 exit 0
 endef
 

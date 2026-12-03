@@ -276,6 +276,14 @@ dns_restore() {
 }
 
 start_service() {
+	# 出厂不带订阅源，这一步在全新刷机上一定会命中。没有源就没有节点，
+	# 硬启动只会让 mihomo-gen 报一次失败、procd 反复 respawn，日志里全是噪音。
+	# 静默跳过，界面上就是"已停止"，用户加了源才会真正跑起来。
+	if ! uci -q show mihomo 2>/dev/null | grep -q "=source"; then
+		logger -t mihomo "未配置订阅源，跳过启动（先在「代理」页添加订阅源）"
+		return 0
+	fi
+
 	# 选运行文件：热更新版优先（/tmp），否则用固件内置的 /usr/bin/mihomo。
 	# 内置之后这里不再需要"开机解压 55MB 到 tmpfs"——那一步白占 56MB 内存。
 	if [ -x "$HOT" ]; then
