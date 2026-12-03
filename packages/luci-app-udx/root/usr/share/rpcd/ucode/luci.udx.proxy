@@ -30,8 +30,8 @@ const LOG = '/var/log/mihomo.log';
  * 关键点：-w 输出 HTTP 状态码。mihomo 的 PUT 操作（切换节点、更新
  * 订阅、热加载配置）成功时返回 204，响应体为空。只看 body 为空就判
  * 失败，会把"操作成功"误报成"内核无响应"。所以空 body + 2xx 是成功。 */
-function api(path, method, body) {
-	let cmd = "curl -s --max-time 8 -X " + (method || 'GET') +
+function api(path, method, body, timeout) {
+	let cmd = "curl -s --max-time " + (timeout ?? 8) + " -X " + (method || 'GET') +
 		" -w '\\n%{http_code}'";
 
 	if (body != null)
@@ -614,7 +614,21 @@ const methods = {
 	},
 
 	/* 触发健康检查（全量测速）。
-	 * 4G 上要几十秒，前端不能阻塞等待，所以这里只负责"启动"。 */
+	 *
+	 * ⚠️ 这里**只负责踢一脚，不等结果**。2026-12-03 真机实测（192.168.9.1，
+	 * mihomo 1.19.34，ermao 订阅 399 个节点）：
+	 *   - GET /version            200，1.9ms      —— 内核活得好好的
+	 *   - GET /providers/proxies  200，91ms
+	 *   - GET .../ermao/healthcheck  -m 8  → code=000，8.003s（curl 自己掐断）
+	 *   - 同一个请求                -m 180 → code=204，175.07s 才返回
+	 * 也就是说 provider 健康检查是**同步阻塞**的，399 个节点在 4G 上要跑将近
+	 * 三分钟。原来 api() 固定 --max-time 8，必然超时，curl 打印 http_code=000，
+	 * 上层再拼成 "HTTP 000" 当成失败报给用户 —— 内核其实一直在干活。
+	 *
+	 * 更关键的是：客户端断开**不会**取消测速。实测在 8 秒掐断之后，history
+	 * 里的新结果仍然从 59 条一路涨到 299 条，两分钟左右自己在后台跑完。
+	 * 所以超时（code=000）在这里的正确语义是「已经踢出去了」，不是失败。
+	 * 真失败只有一种：连 /version 都不通，那才是内核没起来。 */
 	healthcheck: {
 		args: { name: '' },
 		call: function(req) {
@@ -624,10 +638,28 @@ const methods = {
 			 * PUT /providers/proxies，内核直接回 405（2026-12-02 实测：
 			 * PUT→405、GET→200、GET /providers/proxies/PROXY/healthcheck→204）。
 			 * 单个 provider 走它自己的 healthcheck；全量则先 GET 列表拿到名字，
-			 * 再逐个 GET healthcheck，把失败的名字带回去。 */
+			 * 再逐个 GET healthcheck。 */
+
+			/* 3 秒足够把请求送进去并让内核进入 HealthCheck()。等它返回才是错的
+			 * （要三分钟），所以超时（curl 的 code=000）在这里算「已触发」。 */
+			let KICK = 3, WAIT = 180;
+
+			let kick = function(p) {
+				let r = api('/providers/proxies/' + p + '/healthcheck', 'GET', null, KICK);
+				if (r.ok || r.error == 'HTTP 000')
+					return { ok: true };
+				return { ok: false, error: r.error };
+			};
+
 			if (name != '') {
-				let r = api('/providers/proxies/' + name + '/healthcheck', 'GET');
-				return { ok: r.ok, error: r.ok ? null : r.error, name: name };
+				let r = kick(name);
+				if (!r.ok) {
+					/* 分不清是「内核死了」还是「只是慢」，用最快的一条查询确认。 */
+					let v = api('/version', 'GET', null, 3);
+					if (!v.ok)
+						return { ok: false, error: '内核无响应（' + (v.error ?? '') + '）' };
+				}
+				return { ok: true, started: true, name: name, wait: WAIT };
 			}
 
 			let list = api('/providers/proxies', 'GET');
@@ -642,13 +674,23 @@ const methods = {
 
 			let bad = [];
 			for (let n in names) {
-				let r = api('/providers/proxies/' + n + '/healthcheck', 'GET');
+				let r = kick(n);
 				if (!r.ok) push(bad, n + ': ' + (r.error ?? '失败'));
 			}
+			if (length(bad) > 0) {
+				let v = api('/version', 'GET', null, 3);
+				if (!v.ok)
+					return { ok: false, error: '内核无响应（' + (v.error ?? '') + '）' };
+				/* 内核在线，只是这条 provider 拒绝/超时：仍然算已触发，
+				 * 把具体哪条有问题带回去给前端提示，不要整体报失败。 */
+				return { ok: true, started: true, name: '', wait: WAIT,
+					 warning: join('; ', bad), count: length(names) };
+			}
 			return {
-				ok: (length(bad) == 0),
-				error: (length(bad) > 0) ? join('; ', bad) : null,
+				ok: true,
+				started: true,
 				name: '',
+				wait: WAIT,
 				count: length(names)
 			};
 		}
