@@ -3481,6 +3481,22 @@ html:not(#mwrt-nope) #P.L .tv-bz{--tva:#14b8a6!important;--tvb:#7dd3fc!important
 .P .nu-pc span{display:block;font-size:9.5px;color:var(--t2);margin-bottom:3px}
 .P .nu-pc b{display:block;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;
  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 每日曲线：最多 14 根柱，柱高＝当天上下行合计占窗口内最大值的比例。
+   日期标签绝对定位在柱下 14px 处，避免撑高容器。 */
+.P .nu-chart{margin-top:13px}
+.P .nu-cht{font-size:10px;color:var(--t2);margin-bottom:7px}
+.P .nu-cht em{font-style:normal;opacity:.72}
+.P .nu-bars{display:flex;align-items:flex-end;gap:3px;height:76px;
+ padding-bottom:14px;position:relative}
+.P .nu-bar1{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;
+ align-items:center;height:100%;position:relative;cursor:default}
+.P .nu-bar1 i{display:block;width:100%;border-radius:4px 4px 0 0;
+ background:linear-gradient(180deg,var(--ac),color-mix(in srgb,var(--ac) 38%,transparent));
+ transition:height .5s ease}
+.P .nu-bar1:hover i{background:var(--ac)}
+.P .nu-bar1 span{position:absolute;bottom:-14px;font-size:8px;color:var(--t2);
+ white-space:nowrap;font-variant-numeric:tabular-nums}
+.P .nu-chempty{font-size:10.5px;color:var(--t2);padding:12px 0}
 .P .nu-acts{display:flex;align-items:center;gap:7px;margin-top:13px}
 .P .nu-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border-radius:8px;
  border:1px solid color-mix(in srgb,var(--t2) 26%,transparent);background:transparent;color:var(--t1);font-size:11.5px;font-family:inherit;
