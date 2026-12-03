@@ -1,6 +1,15 @@
 {
   "list": {
     "运营商": {
+      "清华 TUNA": {
+        "link": "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-releases/24.04/ubuntu-24.04.5-live-server-amd64.iso",
+        "status": true,
+        "webVisible": true,
+        "method": "GET",
+        "httpProtocol": "AUTO",
+        "enhanced": false,
+        "testMode": "DOWNLOAD"
+      },
       "和彩云": {
         "link": "https://img.mcloud.139.com/material_prod/material_media/20221128/1669626861087.png",
         "status": true,

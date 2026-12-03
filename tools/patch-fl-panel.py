@@ -23,6 +23,22 @@ only be changed in the built artifact:
 4. The latency next to 出口地址 was a browser fetch timed with Date.now(), so it
    measured the PC's round trip to hicloud.  Take the device-side sample from
    device_netinfo (udx-deviced pings 223.5.5.5 / 2400:3200::1 over wwan0).
+5. The 实时监控 chart had two producers writing into one series.  Device mode
+   starts the poller in `Dt()` (1 s), but the browser-side counter `N()` was
+   registered unconditionally right after, and it computed the rate from a byte
+   counter that only moves when the poller lands.  On alternate ticks the delta
+   was zero, so the plot alternated between a doubled rate and zero - an even
+   triangle wave that says nothing about the link.  Drop `N()` in device mode,
+   plot the `speed_now` bucket instead of the cumulative average, and stop
+   smoothing the line.
+6. `udx-speedtestd` reports bits/s; the page treated them as bytes/s and then
+   multiplied by 8 again, so every figure was 8x high ("3.1 MB/s" on a link
+   doing 3.1 Mbps).  Convert once where the device numbers enter the page.
+7. Device mode never sent a node id (the node list has no `id` field), so the
+   backend ranked by TCP connect time and always picked 和彩云 - a 1.1 MB PNG
+   that finishes in 4 s and then reads zero.  Pin the 4 GB domestic mirror.
+8. Default the concurrency to 4: measured 27.1 Mbps at 4 threads against
+   16.8 Mbps at 8 on the reference unit.
 
 Run after any rebuild of .fl/src:  python tools/patch-fl-panel.py
 Idempotent: the hashes are computed over the key-less text, so a second run
@@ -86,6 +102,74 @@ def patch_logic(path):
         print("  logic patched:", os.path.relpath(path, ROOT))
 
 
+def patch_sampling(path):
+    """One producer per point, real instantaneous rate, no smoothing.
+
+    Device mode already has its own producer: `O(0)` calls fl_speed_start and
+    then `Dt()`, which polls fl_speed_status once a second and pushes
+    addDataPoint(total_bytes/elapsed, latency).  The browser-side counter `N()`
+    is registered unconditionally after the thread spawn, so it kept running and
+    pushed a second series from `(bytesUsed-rt)/(now-it)`.  bytesUsed only moves
+    when `Dt()` lands a poll, so on alternate ticks `N()` divided by a zero
+    delta: the chart alternated between a doubled value and zero, which is the
+    even triangle wave users saw.  Dropping `N()` in device mode leaves the
+    poller as the single producer.
+
+    The poller's own rate was the cumulative average (total/elapsed), which
+    starts high and decays monotonically - it cannot show a dip, and it is the
+    number already shown as 平均速度.  The status reply carries `speed_now`
+    (the last 1 s bucket), so use that for the curve: same cadence, but it is
+    the instantaneous value the chart is supposed to plot.
+
+    `smooth:.3` drew cubic arcs through those points; turn it off so the line
+    reports what was measured.
+    """
+    s = read(path)
+    before = s
+    s = s.replace("N(),lt.push(window.setInterval(N,1e3)),d.start()", "d.start()")
+    s = s.replace("o=Number(t.elapsed||0),s=o>0?r/o:0;",
+                  "o=Number(t.elapsed||0),s=Number(t.speed_now||0);")
+    s = s.replace("smooth:.3", "smooth:0")
+    # 6) udx-speedtestd reports bits/s (bucket_bytes * 8 / span).  The panel feeds
+    #    that straight into m(), which treats its argument as BYTES/s and then
+    #    multiplies by 8 again for the bit figure.  Every speed on the page was
+    #    therefore 8x too high: a 3.1 Mbps link printed "3.1 MB/s" next to
+    #    "25 Mbps", and 2.4 MB downloaded in 18 s was reported as 3.1 MB/s.
+    #    Convert once, at the only place the device figures enter the page.
+    if "Number(t.speed_now||0)/8" not in s:
+        s = s.replace("Number(t.speed_now||0)", "Number(t.speed_now||0)/8")
+    # 7) The device-side test sends no usable node id: the node list has no `id`
+    #    field, so `e.id` is always undefined and the backend falls back to
+    #    rank_nodes(), i.e. the node with the lowest TCP connect time.  That is
+    #    always 和彩云 - a 1.1 MB PNG, which finishes in 4 s and then sits at
+    #    zero for the rest of the run.  Pin the big domestic file instead; it is
+    #    also the first entry in nodes.json, so the selector agrees with what is
+    #    actually measured.
+    s = s.replace("n.urlValue||n.groupMode?e&&`id`in e&&e.id||``:`hecaiyun`",
+                  "`tsinghua_iso`")
+    if s != before:
+        write(path, s)
+        print("  sampling patched:", os.path.relpath(path, ROOT))
+
+
+def patch_threads(path):
+    """Default to 4 concurrent downloads instead of 8.
+
+    Measured on the reference unit (n28, RSRP -86, SINR +1.5), 10 s each,
+    against the 4 GB清华大学 ISO: 1 thread 22.2 Mbps, 2 threads 21.0,
+    4 threads 27.1, 8 threads 16.8.  Eight TLS streams outrun what this
+    category of link can schedule and the aggregate falls; four is the peak and
+    also the value the daemon's own config carries.
+    """
+    s = read(path)
+    before = s
+    s = s.replace("Number.isFinite(e)?Math.trunc(e):8));r.value=d(r.value)",
+                  "Number.isFinite(e)?Math.trunc(e):4));r.value=d(r.value)")
+    if s != before:
+        write(path, s)
+        print("  threads default:", os.path.relpath(path, ROOT))
+
+
 def strip_analytics(path):
     s = read(path)
     before = s
@@ -111,6 +195,8 @@ def main():
     for p in assets:
         if p.endswith(".js"):
             patch_logic(p)
+            patch_sampling(p)
+            patch_threads(p)
 
     # hash the key-less text, otherwise the key would hash itself
     keys = {}
