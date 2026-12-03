@@ -6021,8 +6021,10 @@ window.EG={state:function(){return {open:isOpen,req:!!cur,pts:CH.pts.length,tm:!
    +'<div class="nu-note" id="nu-note"></div>'
    +'<div class="nu-form" id="nu-form">'
    +'<div class="nu-fr">套餐总量 <input type="number" id="nu-gb" min="0" max="102400" step="0.1"> GB</div>'
+   +'<div class="nu-fr">已用流量 <input type="number" id="nu-base" min="0" max="102400" step="0.01"> GB</div>'
    +'<div class="nu-fr">计费起始日 每月 <input type="number" id="nu-cd" min="1" max="28" step="1"> 日</div>'
-   +'<div class="nu-tip">填 <b>0</b> 表示只统计、不设上限。计费日填套餐每月重置那天（1–28）。</div>'
+   +'<div class="nu-tip">套餐总量填 <b>0</b> 表示只统计、不设上限。计费日填套餐每月重置那天（1–28）。<br>'
+   +'已用流量是<b>手动补的基数</b>：统计从设备开始记账才算起，之前已经用掉的量填这里，会叠加到「本月已用」和进度里。</div>'
    +'<div class="nu-fr"><button type="button" class="nu-btn" id="nu-save">保存</button>'
    +'<button type="button" class="nu-btn" id="nu-cancel">取消</button></div>'
    +'</div>'
@@ -6037,6 +6039,7 @@ window.EG={state:function(){return {open:isOpen,req:!!cur,pts:CH.pts.length,tm:!
    f.classList.toggle('on');
    if(f.classList.contains('on')&&data){
     el('nu-gb').value=data.limit_gb>0?data.limit_gb:'';
+    el('nu-base').value=(+data.base_gb||0)>0?data.base_gb:'';
     el('nu-cd').value=data.cycle_day||1;
     el('nu-gb').focus();
    }
@@ -6103,7 +6106,8 @@ window.EG={state:function(){return {open:isOpen,req:!!cur,pts:CH.pts.length,tm:!
   set('nu-p-used',fmt(used));
   setHTML('nu-p-remain',lim>0?('剩余<b>'+esc(fmt(data.remain))+'</b>'):'未设上限');
   set('nu-p-pct',lim>0?('已用 '+p.toFixed(1)+'%'):'本月累计');
-  set('nu-p-limit',lim>0?('套餐 '+fmt(lim)):'未设上限');
+  var bt=+data.base_bytes||0;
+  set('nu-p-limit',(lim>0?('套餐 '+fmt(lim)):'未设上限')+(bt>0?(' · 基数 '+fmt(bt)):''));
 
   ['nu-bar','nu-p-bar'].forEach(function(id){
    var b=el(id);
@@ -6180,11 +6184,13 @@ window.EG={state:function(){return {open:isOpen,req:!!cur,pts:CH.pts.length,tm:!
 
  function save(){
   var gb=parseFloat(el('nu-gb').value||'0');
+  var bg=parseFloat(el('nu-base').value||'0');
   var cd=parseInt(el('nu-cd').value||'1',10);
   if(!isFinite(gb)||gb<0){note('上限要填不小于 0 的数字','bad');return;}
+  if(!isFinite(bg)||bg<0){note('已用流量要填不小于 0 的数字','bad');return;}
   if(!isFinite(cd)||cd<1||cd>28){note('计费日只能是 1 到 28','bad');return;}
   el('nu-save').disabled=true;
-  post(U_SET,{limit_gb:String(gb),cycle_day:String(cd)},function(r,st){
+  post(U_SET,{limit_gb:String(gb),base_gb:String(bg),cycle_day:String(cd)},function(r,st){
    el('nu-save').disabled=false;
    if(r&&r.ok){
     el('nu-form').classList.remove('on');
