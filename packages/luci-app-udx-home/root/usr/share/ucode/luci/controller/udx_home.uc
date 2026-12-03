@@ -2441,10 +2441,16 @@ function netusage() {
 
 	let limit_gb = _nu_num(cf, 'limit_gb');
 	let cycle_day = _nu_num(cf, 'cycle_day') || 1;
+	/* 手动基数：本机统计从刷机/装卡那一刻才开始，用户想在"本月已用"里
+	   带上之前已经消耗的量，就在这里补一个偏移。只叠加到总量与进度，
+	   国内/国外分项仍按本机实际采样算 —— 基数没有归属地信息，硬摊会失真。 */
+	let base_gb = _nu_num(cf, 'base_gb');
 
 	/* 上限按 GiB 算（1024³），和页面上其它容量显示口径一致 */
 	let limit_bytes = limit_gb * 1073741824;
-	let used = rx + tx;
+	let base_bytes = int(base_gb * 1073741824 + 0.5);
+	let raw_used = rx + tx;
+	let used = raw_used + base_bytes;
 	let remain = (limit_bytes > 0) ? limit_bytes - used : 0;
 	if (remain < 0)
 		remain = 0;
@@ -2481,6 +2487,9 @@ function netusage() {
 		cur: { rx: rx, tx: tx, cn_rx: cn_rx, cn_tx: cn_tx, fn_rx: fn_rx, fn_tx: fn_tx },
 		duse: { rx: _nu_num(duse, 'rx'), tx: _nu_num(duse, 'tx') },
 		days: series,
+		base_gb: base_gb,
+		base_bytes: base_bytes,
+		raw_used: raw_used,
 		used: used,
 		remain: remain,
 		pct: pctv
@@ -2490,6 +2499,11 @@ function netusage() {
 function netusage_set() {
 	let gb = +trim(http.formvalue('limit_gb') ?? '0');
 	let cd = +trim(http.formvalue('cycle_day') ?? '1');
+	/* base_gb 是"已用流量"手动基数。老前端不传这个字段时保留原值，
+	   不能当 0 处理 —— 否则每次改上限都会把用户填过的基数悄悄抹掉。 */
+	let raw_base = trim(http.formvalue('base_gb') ?? '');
+	let oldcg = _nu_json(NU_CFG);
+	let bg = (raw_base == '') ? _nu_num(oldcg, 'base_gb') : +raw_base;
 
 	http.prepare_content('application/json; charset=UTF-8');
 
@@ -2502,14 +2516,26 @@ function netusage_set() {
 		http.write_json({ ok: false, error: '流量上限过大（最多 102400 GB）' });
 		return;
 	}
+	if (bg != bg || bg < 0) {
+		http.write_json({ ok: false, error: '已用流量必须是不小于 0 的数字' });
+		return;
+	}
+	if (bg > 102400) {
+		http.write_json({ ok: false, error: '已用流量过大（最多 102400 GB）' });
+		return;
+	}
 	if (cd != cd || cd < 1 || cd > 28)
 		cd = 1;
 
-	gb = int(gb * 10 + 0.5) / 10;
+	/* ucode 的 / 在两个整数之间做整除（1250/100 = 12），所以不能用
+	   int(x*10+0.5)/10 这种写法 —— 12.5 会被写成 12。交给 sprintf 定点。
+	   这个坑原来就有，只是之前大家填的都是整数才没暴露。 */
+	gb = +sprintf('%.1f', gb);
+	bg = +sprintf('%.2f', bg);
 
 	system('mkdir -p ' + NU_DIR + ' 2>/dev/null');
-	writefile(NU_CFG, sprintf('{"limit_gb":%.1f,"cycle_day":%d}\n', gb, int(cd)));
-	http.write_json({ ok: true, limit_gb: gb, cycle_day: int(cd) });
+	writefile(NU_CFG, sprintf('{"limit_gb":%.1f,"cycle_day":%d,"base_gb":%.2f}\n', gb, int(cd), bg));
+	http.write_json({ ok: true, limit_gb: gb, cycle_day: int(cd), base_gb: bg });
 }
 
 function netusage_reset() {
