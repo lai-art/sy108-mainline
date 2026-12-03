@@ -100,9 +100,18 @@ html[data-darkmode="true"] {
 
 /* ---------- 左列：接口身份 ---------- */
 #maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) .ifacebox {
-	width: auto;
+	/* 主题这里默认 inline-flex，宽度跟着内容走：标题块比内容块窄，看起来就"歪" */
+	display: block;
+	width: 100%;
+	min-width: 0;
 	border: 0;
 	background: transparent;
+}
+
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) .ifacebox-head,
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) .ifacebox-body {
+	width: 100%;
+	box-sizing: border-box;
 }
 
 /* 色块降饱和：只留左侧 3px 强调条 + 淡淡底色，zone 颜色仍然可辨识 */
@@ -144,6 +153,12 @@ html[data-darkmode="true"] {
 	display: none;
 }
 
+/* 桥接接口这里会多渲染一出 " (子设备图标)"，括号和第二个图标挤在设备名前面，
+ * 子设备在「设备」标签页里本来就有，这里收掉，只留主图标 + 设备名。 */
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) .ifacebox-body > span:not(.cbi-tooltip-container) {
+	display: none !important;
+}
+
 /* 图标上的悬停气泡（Type/Device/MAC/RX/TX）和右边统计列完全重复，
  * 但它即使隐藏也占着 35px 高度，把左列撑成一块空卡片，这里直接不显示。 */
 #maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) .ifacebox-body .cbi-tooltip {
@@ -171,10 +186,29 @@ html[data-darkmode="true"] {
 }
 
 /* ---------- 中列：统计改成多列网格 ---------- */
+/* 统计列：按「这一列实际宽度」决定 1/2/3 列。
+ * 之前用 auto-fit minmax(240px)，在 1920 宽的窗口下会铺成 4 列、每列 250px，
+ * 长值（发送/接收 + 包数、IPv6）全部折行，挤成一团。 */
+#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) > td[data-name="_ifacestat"] {
+	container-type: inline-size;
+}
+
 #maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td[data-name="_ifacestat"] > div {
 	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+	grid-template-columns: minmax(0, 1fr);
 	gap: 2px 26px;
+}
+
+@container (min-width: 470px) {
+	#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td[data-name="_ifacestat"] > div {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+@container (min-width: 820px) {
+	#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td[data-name="_ifacestat"] > div {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
 }
 
 /* 原来的 <br> 换行交给网格，否则每格后面都多一行空 */
