@@ -984,8 +984,10 @@ return view.extend({
 	destroy: function () {
 		if (this.timer) clearInterval(this.timer);
 		if (this.statTimer) clearInterval(this.statTimer);
+		if (this.healthTimer) clearTimeout(this.healthTimer);
 		this.timer = null;
 		this.statTimer = null;
+		this.healthTimer = null;
 	},
 
 	/* ---------- 动作 ---------- */
@@ -1037,7 +1039,8 @@ return view.extend({
 	doHealth: function (name) {
 		var self = this;
 		this.busy = true;
-		this.nodeHealthHint.textContent = '测速进行中（4G 上约需 1 分钟，可继续操作）';
+		this.nodeHealthHint.textContent = '测速已开始，正在测…';
+		if (this.healthTimer) { clearTimeout(this.healthTimer); this.healthTimer = null; }
 
 		healthRPC(name).then(function (r) {
 			self.busy = false;
@@ -1046,11 +1049,21 @@ return view.extend({
 				ui.addNotification(null, E('p', {}, '测速启动失败：' + ((r && r.error) || '未知错误')), 'error');
 				return;
 			}
-			/* 不阻塞：内核在后台跑，30 秒后把结果读回来 */
-			setTimeout(function () {
+			/* 后端只负责「踢一脚」，不等结果 —— provider 健康检查是同步阻塞的，
+			 * 399 个节点在 4G 上要跑三分钟左右（2026-12-03 真机实测 175 秒），
+			 * 而且客户端断开不会取消，内核会在后台跑完并把结果写回 history。
+			 * 所以这里既不能等（会 HTTP 000），也不能 30 秒就去读（那时还没有
+			 * 结果，看起来就是一片 --）。按后端给的 wait 再留 15 秒余量。 */
+			var wait = (r.wait || 180) + 15;
+			if (r.warning)
+				ui.addNotification(null, E('p', {}, '部分订阅源测速返回异常：' + r.warning), 'warning');
+			self.nodeHealthHint.textContent =
+				'测速中：约 ' + Math.round(wait / 60) + ' 分钟出结果，列表会自动刷新，可继续操作';
+			self.healthTimer = setTimeout(function () {
+				self.healthTimer = null;
 				self.nodeHealthHint.textContent = '';
 				self.refresh();
-			}, 30000);
+			}, wait * 1000);
 		}).catch(function (e) {
 			self.busy = false;
 			self.nodeHealthHint.textContent = '';
