@@ -128,6 +128,7 @@ function state() {
 	let cur = (type(s.cur) == 'object') ? s.cur : {};
 	let duse = (type(s.duse) == 'object') ? s.duse : {};
 	let smp = (type(s.smp) == 'object') ? s.smp : {};
+	let days = (type(s.days) == 'object' && s.days != null) ? s.days : {};
 
 	return {
 		period: s.period ?? '',
@@ -136,10 +137,26 @@ function state() {
 		       cn_rx: num(cur, 'cn_rx'), cn_tx: num(cur, 'cn_tx'),
 		       fn_rx: num(cur, 'fn_rx'), fn_tx: num(cur, 'fn_tx') },
 		duse: { rx: num(duse, 'rx'), tx: num(duse, 'tx') },
+		days: days,
 		smp: { srx: num(smp, 'srx'), stx: num(smp, 'stx'),
 		       cn_rx: num(smp, 'cn_rx'), cn_tx: num(smp, 'cn_tx'),
 		       fn_rx: num(smp, 'fn_rx'), fn_tx: num(smp, 'fn_tx') }
 	};
+}
+
+/* 每日用量只留最近 31 天。状态文件在 /etc（flash）上，无限长大会拖慢
+   每一次 tick 的读写，也没人看三个月前的曲线。 */
+const KEEP_DAYS = 31;
+
+function pruneDays(st) {
+	let ks = sort(keys(st.days));
+	if (length(ks) <= KEEP_DAYS)
+		return;
+	let keep = {};
+	let from = length(ks) - KEEP_DAYS;
+	for (let i = from; i < length(ks); i++)
+		keep[ks[i]] = st.days[ks[i]];
+	st.days = keep;
 }
 
 function doTick() {
@@ -161,6 +178,10 @@ function doTick() {
 		dirty = true;
 	}
 	if (td && st.day != td) {
+		/* 跨天：先把昨天最后一段落进 days 再清零 duse。
+		 * 不先落盘的话，最后一次 tick 到 24:00 之间的用量会永久丢失。 */
+		if (st.day != '')
+			st.days[st.day] = { rx: st.duse.rx, tx: st.duse.tx };
 		st.day = td;
 		st.duse = { rx: 0, tx: 0 };
 		dirty = true;
@@ -217,8 +238,14 @@ function doTick() {
 	st.acct = nft ? 1 : 0;
 	st.tick = time();
 
-	if (dirty)
+	/* 每天的曲线：只在真的有流量变化时更新（dirty），避免空闲时每 5 分钟
+	   写一次 flash。dtoday 与 duse 同源，跨天时上面已经清过零。 */
+	if (dirty) {
+		if (td)
+			st.days[td] = { rx: st.duse.rx, tx: st.duse.tx };
+		pruneDays(st);
 		saveJson(STATE, st);
+	}
 }
 
 function doReset() {
@@ -235,6 +262,10 @@ function doReset() {
 	st.duse = { rx: 0, tx: 0 };
 	st.day = today();
 	st.period = periodStart(st.day, cfg().cycle_day);
+	/* 今日在曲线里也归零，否则「本月已清零、图里今天还有一大截」自相矛盾。
+	   往天的历史不动 —— 那是已经花掉的流量，清掉等于伪造历史。 */
+	if (st.day != '')
+		st.days[st.day] = { rx: 0, tx: 0 };
 	st.smp = { srx: srx, stx: stx, cn_rx: 0, cn_tx: 0, fn_rx: 0, fn_tx: 0 };
 	st.acct = 1;
 	st.tick = time();

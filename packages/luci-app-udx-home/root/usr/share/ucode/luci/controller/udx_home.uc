@@ -2452,6 +2452,21 @@ function netusage() {
 	if (pctv > 100)
 		pctv = 100;
 
+	/* 每日曲线：只回最近 30 天，按日期升序。没有历史时回空数组，
+	   前端据此显示「还没有按天数据」，而不是画一条零线骗人。 */
+	let days = (type(st.days) == 'object' && st.days != null) ? st.days : {};
+	let dk = sort(keys(days));
+	let from = (length(dk) > 30) ? length(dk) - 30 : 0;
+	let series = [];
+	for (let i = from; i < length(dk); i++) {
+		let e = days[dk[i]];
+		push(series, {
+			day: dk[i],
+			rx: _nu_num(e, 'rx'),
+			tx: _nu_num(e, 'tx')
+		});
+	}
+
 	http.prepare_content('application/json; charset=UTF-8');
 	http.write_json({
 		ok: true,
@@ -2465,6 +2480,7 @@ function netusage() {
 		ts: _nu_num(st, 'tick'),
 		cur: { rx: rx, tx: tx, cn_rx: cn_rx, cn_tx: cn_tx, fn_rx: fn_rx, fn_tx: fn_tx },
 		duse: { rx: _nu_num(duse, 'rx'), tx: _nu_num(duse, 'tx') },
+		days: series,
 		used: used,
 		remain: remain,
 		pct: pctv

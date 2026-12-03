@@ -5933,6 +5933,36 @@ window.EG={state:function(){return {open:isOpen,req:!!cur,pts:CH.pts.length,tm:!
  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){
   return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 
+ /* ---------- 每日用量柱状图 ----------
+    数据来自后端的 days[]（udx-netusage 每天一条，只留 31 天）。
+    窄屏 344px 的浮窗里最多画 14 根，日期只显示 MM-DD，具体数值放 title。 */
+ var DAYS_SHOWN=14;
+ function paintDays(list){
+  var box=el('nu-bars');
+  if(!box)return;
+  if(!list||!list.length){
+   box.innerHTML='<div class="nu-chempty">还没有按天数据 —— 满一天后自动出现</div>';
+   return;
+  }
+  var last=list.slice(-DAYS_SHOWN);
+  var max=1;
+  for(var i=0;i<last.length;i++){
+   var t=(+last[i].rx||0)+(+last[i].tx||0);
+   if(t>max)max=t;
+  }
+  var h='';
+  for(var j=0;j<last.length;j++){
+   var d=last[j],rx=+d.rx||0,tx=+d.tx||0,tot=rx+tx;
+   /* 有流量但占比太小时也留 3% 的可见高度，否则"用了 200MB"看着像 0 */
+   var pc=tot>0?Math.max(3,Math.round(tot/max*100)):0;
+   var lb=d.day?String(d.day).slice(5):'';
+   h+='<div class="nu-bar1" title="'+esc(d.day)+'　合计 '+esc(fmt(tot))
+     +'（下行 '+esc(fmt(rx))+' / 上行 '+esc(fmt(tx))+'）">'
+     +'<i style="height:'+pc+'%"></i><span>'+esc(lb)+'</span></div>';
+  }
+  box.innerHTML=h;
+ }
+
  /* ---------- 卡面：只有概览 ---------- */
  function skeleton(){
   host.innerHTML=
@@ -5982,6 +6012,8 @@ window.EG={state:function(){return {open:isOpen,req:!!cur,pts:CH.pts.length,tm:!
    +'<div class="nu-pc"><span>下行</span><b id="nu-p-dn">--</b></div>'
    +'<div class="nu-pc"><span>上行</span><b id="nu-p-up">--</b></div>'
    +'</div>'
+   +'<div class="nu-chart"><div class="nu-cht">最近 14 天 <em>（柱高＝当天上下行合计）</em></div>'
+   +'<div class="nu-bars" id="nu-bars"></div></div>'
    +'<div class="nu-acts">'
    +'<button type="button" class="nu-btn" id="nu-setb"><i class="fas fa-sliders-h"></i>设置上限</button>'
    +'<button type="button" class="nu-btn danger" id="nu-rstb">'+RST_LBL+'</button>'
@@ -6104,6 +6136,7 @@ window.EG={state:function(){return {open:isOpen,req:!!cur,pts:CH.pts.length,tm:!
   set('nu-today',fmt((+du.rx||0)+(+du.tx||0)));
   set('nu-p-dn',fmt(cur.rx));
   set('nu-p-up',fmt(cur.tx));
+  paintDays(data.days);
 
   var cyc=data.period?(String(data.period).replace(/^\d{4}-/,'').replace('-','/')+' 起'):'';
   set('nu-cyc',cyc);
