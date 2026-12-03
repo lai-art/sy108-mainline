@@ -25,14 +25,18 @@
  * 也不改上游文件 —— 项目在 tools/build/firmware.py 里明确校验 feeds/luci
  * 没有本地改动，往上打补丁会推翻那条约束。
  *
- * 为什么用轮询：interfaces.js 每 5 秒用 dom.content() 重写状态格，只改一次
- * 会被下一次刷新冲掉。改完之后文本已经符合预期，后续轮询自然不再写。
+ * 为什么是 MutationObserver 而不是定时器：
+ * interfaces.js 每次轮询都用 dom.content() 整块重写状态格。定时器方案会
+ * "先被改回原文、再等下一次 tick 改过来"，肉眼就是来回跳（2026-12-03 实拍）。
+ * MutationObserver 的回调在同一个任务末尾的微任务阶段执行，早于下一次绘制，
+ * 所以那个"原文"状态永远不会被画出来。代价是回调里不能 await，因此 carrier
+ * 必须提前查好放进缓存：缓存命中就同步改写，没命中就先放着并触发一次后台
+ * 查询，查完再 apply 一遍；缓存每 8 秒刷一次，链路真断了也能跟上。
  */
 
 (function () {
 	const PATCH = 'admin-network-network';
-	const TICK_MS = 1200;
-	const CARRIER_TTL_MS = 5000;
+	const CARRIER_TTL_MS = 8000;
 
 	/* 标签文案同时认翻译前后的写法，po 没加载也不会漏 */
 	const LABELS = {
@@ -40,11 +44,13 @@
 		carrier: [ 'Carrier', '链路状态' ]
 	};
 
-	let timer = null;
-	let busy = false;
+	let observer = null;
+	let refreshTimer = null;
+	let refreshing = false;
 	let uciMod = null;
+	let uciRef = null;			/* 已经 load('network') 过的 uci 模块，取配置是同步的 */
 	let statusRPC = null;
-	const carrierCache = {};	/* dev → { at, on }，5 秒内复用，免得每秒都打 rpc */
+	const carrierCache = {};		/* 设备名 → { at, on } */
 
 	function tr(msgid, fallback) {
 		let t = (typeof window._ === 'function') ? window._(msgid) : msgid;
@@ -83,35 +89,6 @@
 		return null;
 	}
 
-	function uciModule() {
-		if (!uciMod)
-			uciMod = window.L.require('uci').then(function (uci) {
-				return uci.load('network').then(function () { return uci; });
-			});
-		return uciMod;
-	}
-
-	function carrierOf(dev) {
-		let hit = carrierCache[dev];
-		if (hit && (Date.now() - hit.at) < CARRIER_TTL_MS)
-			return Promise.resolve(hit.on);
-
-		return window.L.require('rpc').then(function (rpc) {
-			if (!statusRPC)
-				statusRPC = rpc.declare({
-					object: 'network.device', method: 'status',
-					params: [ 'name' ], expect: { '': {} }
-				});
-			return statusRPC(dev);
-		}).then(function (st) {
-			let on = !!(st && st.carrier === true);
-			carrierCache[dev] = { at: Date.now(), on: on };
-			return on;
-		}).catch(function () {
-			return false;
-		});
-	}
-
 	/* 把 '@wan' 一路解析到真实设备名；解析不出来返回 null */
 	function realDevice(uci, iface) {
 		let dev = uci.get('network', iface, 'device') || uci.get('network', iface, 'ifname') || '';
@@ -120,6 +97,14 @@
 			dev = uci.get('network', parent, 'device') || uci.get('network', parent, 'ifname') || '';
 		}
 		return (dev && dev.charAt(0) !== '@') ? dev : null;
+	}
+
+	/* 这一行是不是别名接口；是就返回真实设备名 */
+	function aliasDevice(row, name) {
+		if (!uciRef || !name) return null;
+		let raw = uciRef.get('network', name, 'device') || uciRef.get('network', name, 'ifname') || '';
+		if (raw.charAt(0) !== '@') return null;	/* 普通接口显示"未连接"就是真的没连上 */
+		return realDevice(uciRef, name);
 	}
 
 	/* ① 协议格："别名接口 (DHCPv6 客户端)" → "DHCPv6 客户端" */
@@ -132,14 +117,15 @@
 		setValue(sp, v.slice(pre.length, -1));
 	}
 
-	/* ② 链路状态：别名接口被上游排除在 carrier 判断之外，按父设备补回来 */
+	/* ② 链路状态：只读缓存；没缓存时不猜，交给 refreshCarriers 补齐 */
 	function fixCarrier(row, dev) {
 		let sp = findSpan(row, 'carrier');
 		if (!sp || valueOf(sp) !== absentText()) return;
 
-		return carrierOf(dev).then(function (on) {
-			if (on) setValue(sp, presentText());
-		});
+		let hit = carrierCache[dev];
+		if (!hit) return false;
+		if (hit.on) setValue(sp, presentText());
+		return true;
 	}
 
 	/* ③ 卡片小字："'wan' 的别名" → "wwan0"（原句保留在 title 里） */
@@ -152,50 +138,106 @@
 		s.textContent = dev;
 	}
 
-	function pass() {
-		if (busy || document.hidden || !document.body) return;
+	/* 全程同步：MutationObserver 回调里跑，不发起任何异步等待 */
+	function apply() {
+		if (!uciRef) return;
 
 		let rows = document.querySelectorAll('.cbi-section-table-row[data-sid]');
-		if (rows.length === 0) return;
+		let missing = false;
 
-		busy = true;
-		uciModule().then(function (uci) {
-			let work = [];
-			for (let i = 0; i < rows.length; i++) {
-				let row = rows[i];
-				let name = row.getAttribute('data-sid');
-				if (!name) continue;
+		for (let i = 0; i < rows.length; i++) {
+			let name = rows[i].getAttribute('data-sid');
+			let dev = aliasDevice(rows[i], name);
+			if (!dev) continue;
 
-				let raw = uci.get('network', name, 'device') ||
-					uci.get('network', name, 'ifname') || '';
-				/* 只碰别名接口：普通接口显示"未连接"就是真的没连上 */
-				if (raw.charAt(0) !== '@') continue;
+			fixProtocol(rows[i]);
+			fixCaption(rows[i], dev);
+			if (fixCarrier(rows[i], dev) === false) missing = true;
+		}
 
-				let dev = realDevice(uci, name);
-				if (!dev) continue;
+		/* 有别名接口还没拿到 carrier：后台补一次，回来再 apply */
+		if (missing) refreshCarriers();
+	}
 
-				fixProtocol(row);
-				fixCaption(row, dev);
-				work.push(fixCarrier(row, dev));
-			}
-			return Promise.all(work);
+	function deviceCarrier(dev) {
+		return window.L.require('rpc').then(function (rpc) {
+			if (!statusRPC)
+				statusRPC = rpc.declare({
+					object: 'network.device', method: 'status',
+					params: [ 'name' ], expect: { '': {} }
+				});
+			return statusRPC(dev);
+		}).then(function (st) {
+			carrierCache[dev] = { at: Date.now(), on: !!(st && st.carrier === true) };
 		}).catch(function () {
-			/* uci / rpc 读不到就保持原样，宁可不改也不写错 */
-		}).then(function () {
-			busy = false;
+			carrierCache[dev] = { at: Date.now(), on: false };
 		});
 	}
 
+	function refreshCarriers() {
+		if (refreshing || !uciRef) return;
+
+		let rows = document.querySelectorAll('.cbi-section-table-row[data-sid]');
+		let devs = [];
+		for (let i = 0; i < rows.length; i++) {
+			let dev = aliasDevice(rows[i], rows[i].getAttribute('data-sid'));
+			if (dev && devs.indexOf(dev) < 0) devs.push(dev);
+		}
+		if (devs.length === 0) return;
+
+		refreshing = true;
+		Promise.all(devs.map(deviceCarrier)).catch(function () {}).then(function () {
+			refreshing = false;
+			apply();
+		});
+	}
+
+	function watch() {
+		if (observer || !document.body) return;
+		let root = document.getElementById('view') || document.body;
+		observer = new MutationObserver(function () { apply(); });
+		observer.observe(root, { childList: true, subtree: true, characterData: true });
+	}
+
+	function onVisible() {
+		if (!document.hidden) apply();
+	}
+
 	function mount() {
-		if (timer) clearInterval(timer);
-		timer = setInterval(pass, TICK_MS);
-		pass();
+		watch();
+		document.addEventListener('visibilitychange', onVisible);
+
+		uciModule().then(function (uci) {
+			uciRef = uci;
+			apply();
+			refreshCarriers();
+		}).catch(function () {
+			/* uci 读不到就保持原样，宁可不改也不写错 */
+		});
+
+		if (refreshTimer) clearInterval(refreshTimer);
+		refreshTimer = setInterval(function () {
+			if (!document.hidden) refreshCarriers();
+		}, CARRIER_TTL_MS);
+
+		apply();
+	}
+
+	function uciModule() {
+		if (!uciMod)
+			uciMod = window.L.require('uci').then(function (uci) {
+				return uci.load('network').then(function () { return uci; });
+			});
+		return uciMod;
 	}
 
 	function unmount() {
-		if (timer) clearInterval(timer);
-		timer = null;
-		busy = false;
+		if (observer) observer.disconnect();
+		observer = null;
+		if (refreshTimer) clearInterval(refreshTimer);
+		refreshTimer = null;
+		document.removeEventListener('visibilitychange', onVisible);
+		uciRef = null;
 	}
 
 	(window.luciPatches = window.luciPatches || {})[PATCH] = { mount: mount, unmount: unmount };
