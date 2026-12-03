@@ -1,28 +1,32 @@
 "use strict";
 /* 主题补丁：admin-network-network —— 网络 → 接口
  *
- * 修上游 LuCI 的一个判据缺陷：**别名接口的「链路状态」永远显示「未连接」**。
+ * 把别名接口（option device '@wan'）在界面上"翻译"成普通接口的样子。
  *
- * interfaces.js 里这一格是这样算的（render_status()）：
+ * 为什么会有别名：wan 用的 udx 协议是 no_device=1（见
+ * packages/udx-cellular/files/lib/netifd/proto/udx.sh），它不占用 wwan0；
+ * wan6 就必须写成 @wan，让它也不去认领这个设备，只在其上跑 DHCPv6 客户端。
+ * 如果直接写 wwan0，netifd 会认为 wan6 独占该设备，ifdown / 重启 wan6 时
+ * 可能把链路一起拉下，IPv4 跟着断。所以别名是结构性的，不是配置笔误。
  *
- *     const carrier = maindev ? maindev.getCarrier() : null;
- *     const cond00  = !changecount && !ifc.isDynamic() && !ifc.isAlias();
- *     const cond03  = cond00 && carrier;
- *     ...
- *     _('Carrier'), cond03 ? _('Present') : _('Absent'),
+ * 但上游 interfaces.js 把它当成了一个"类型"展示出来，导致三处显示不对：
  *
- * `!ifc.isAlias()` 把别名接口（option device '@wan' 这种）整个排除在 carrier
- * 判断之外，于是 cond03 必为假，无论物理链路通不通都落到 Absent。而同一张
- * 卡片上的「运行时间」用的是 ifc.isUp()，那个是真的 —— 2026-12-03 用户截图
- * 里就是「运行时间 1h12m47s / 链路状态 未连接」，自相矛盾。
+ *   ① 协议格：else if (ifc.isAlias()) desc = _('Alias Interface');
+ *             → "别名接口 (DHCPv6 客户端)"，协议名被挤进括号
+ *   ② 链路状态：const cond00 = ... && !ifc.isAlias();
+ *             const cond03 = cond00 && carrier;
+ *             → 别名接口被排除在 carrier 判断之外，恒显示"未连接"，
+ *               而同一张卡片的"运行时间"用的是 ifc.isUp()，自相矛盾
+ *   ③ 卡片小字：ifc.isAlias() ? _('Alias of "%s"') : dev.getName()
+ *             → "'wan' 的别名"，用户看不出实际用的是哪个设备
  *
- * 这里在渲染之后把那一格按父设备的真实 carrier 改回来：
- *     wan6.device '@wan' → wan.device 'wwan0' → network.device status → carrier
- * 只在「当前显示 Absent + 该接口是别名 + 父设备 carrier 为真」时改，其余
- * 情况（真断线、非别名接口）一律不碰。
+ * 这个补丁在渲染后把三处改回来：协议只留协议名、链路状态按父设备真实
+ * carrier、小字显示真实设备名（原句挪到 title）。不动 /etc/config/network，
+ * 也不改上游文件 —— 项目在 tools/build/firmware.py 里明确校验 feeds/luci
+ * 没有本地改动，往上打补丁会推翻那条约束。
  *
- * 为什么用轮询：interfaces.js 每 5 秒用 dom.content() 重写这一格，只改一次
- * 会被下一次刷新冲掉。改完之后文本变成 Present，后续轮询自然不再写。
+ * 为什么用轮询：interfaces.js 每 5 秒用 dom.content() 重写状态格，只改一次
+ * 会被下一次刷新冲掉。改完之后文本已经符合预期，后续轮询自然不再写。
  */
 
 (function () {
@@ -30,25 +34,31 @@
 	const TICK_MS = 1200;
 	const CARRIER_TTL_MS = 5000;
 
+	/* 标签文案同时认翻译前后的写法，po 没加载也不会漏 */
+	const LABELS = {
+		protocol: [ 'Protocol', '协议' ],
+		carrier: [ 'Carrier', '链路状态' ]
+	};
+
 	let timer = null;
 	let busy = false;
 	let uciMod = null;
 	let statusRPC = null;
 	const carrierCache = {};	/* dev → { at, on }，5 秒内复用，免得每秒都打 rpc */
 
-	/* 页面上的「已连接 / 未连接」取自 po 翻译，不要硬编码中文 */
 	function tr(msgid, fallback) {
 		let t = (typeof window._ === 'function') ? window._(msgid) : msgid;
 		return (t && t !== msgid) ? t : fallback;
 	}
 	function presentText() { return tr('Present', '已连接'); }
 	function absentText() { return tr('Absent', '未连接'); }
+	function aliasDesc() { return tr('Alias Interface', '别名接口'); }
 
 	function norm(s) {
 		return String(s == null ? '' : s).replace(/[\s:：]+$/, '').trim();
 	}
 
-	/* "链路状态: 未连接" 在 DOM 里是 <span class="nowrap"><strong>标签: </strong>值</span> */
+	/* 一格里是两个节点：<strong>标签: </strong>值 */
 	function labelOf(el) {
 		let s = el.querySelector('strong');
 		return s ? norm(s.textContent) : '';
@@ -64,9 +74,13 @@
 		el.appendChild(document.createTextNode(text));
 	}
 
-	function isCarrierSpan(el) {
-		let l = labelOf(el);
-		return l === tr('Carrier', '链路状态') || l === 'Carrier' || l === '链路状态';
+	function findSpan(row, key) {
+		let want = LABELS[key] || [ key ];
+		let spans = row.querySelectorAll('[data-name="_ifacestat"] .nowrap');
+		for (let i = 0; i < spans.length; i++)
+			if (want.indexOf(labelOf(spans[i])) >= 0)
+				return spans[i];
+		return null;
 	}
 
 	function uciModule() {
@@ -108,42 +122,61 @@
 		return (dev && dev.charAt(0) !== '@') ? dev : null;
 	}
 
-	/* 收集「显示未连接」的接口卡片：接口名来自行的 data-sid */
-	function candidates() {
-		let want = absentText(), out = [];
-		let rows = document.querySelectorAll('.cbi-section-table-row[data-sid]');
-		for (let i = 0; i < rows.length; i++) {
-			let name = rows[i].getAttribute('data-sid');
-			if (!name) continue;
-			let spans = rows[i].querySelectorAll('[data-name="_ifacestat"] .nowrap');
-			for (let j = 0; j < spans.length; j++) {
-				if (!isCarrierSpan(spans[j])) continue;
-				if (valueOf(spans[j]) === want) out.push({ name: name, span: spans[j] });
-				break;
-			}
-		}
-		return out;
+	/* ① 协议格："别名接口 (DHCPv6 客户端)" → "DHCPv6 客户端" */
+	function fixProtocol(row) {
+		let sp = findSpan(row, 'protocol');
+		if (!sp) return;
+		let v = valueOf(sp);
+		let pre = aliasDesc() + ' (';
+		if (v.indexOf(pre) !== 0 || v.slice(-1) !== ')') return;
+		setValue(sp, v.slice(pre.length, -1));
+	}
+
+	/* ② 链路状态：别名接口被上游排除在 carrier 判断之外，按父设备补回来 */
+	function fixCarrier(row, dev) {
+		let sp = findSpan(row, 'carrier');
+		if (!sp || valueOf(sp) !== absentText()) return;
+
+		return carrierOf(dev).then(function (on) {
+			if (on) setValue(sp, presentText());
+		});
+	}
+
+	/* ③ 卡片小字："'wan' 的别名" → "wwan0"（原句保留在 title 里） */
+	function fixCaption(row, dev) {
+		let s = row.querySelector('.ifacebox-body > small');
+		if (!s) return;
+		let cur = (s.textContent || '').trim();
+		if (cur === dev) return;
+		if (!s.getAttribute('title')) s.setAttribute('title', cur);
+		s.textContent = dev;
 	}
 
 	function pass() {
 		if (busy || document.hidden || !document.body) return;
-		let items = candidates();
-		if (items.length === 0) return;
+
+		let rows = document.querySelectorAll('.cbi-section-table-row[data-sid]');
+		if (rows.length === 0) return;
 
 		busy = true;
 		uciModule().then(function (uci) {
 			let work = [];
-			for (let i = 0; i < items.length; i++) {
-				let it = items[i];
-				let raw = uci.get('network', it.name, 'device') ||
-					uci.get('network', it.name, 'ifname') || '';
-				/* 只有别名接口受这个 bug 影响；普通接口显示未连接是真的没连上 */
+			for (let i = 0; i < rows.length; i++) {
+				let row = rows[i];
+				let name = row.getAttribute('data-sid');
+				if (!name) continue;
+
+				let raw = uci.get('network', name, 'device') ||
+					uci.get('network', name, 'ifname') || '';
+				/* 只碰别名接口：普通接口显示"未连接"就是真的没连上 */
 				if (raw.charAt(0) !== '@') continue;
-				let dev = realDevice(uci, it.name);
+
+				let dev = realDevice(uci, name);
 				if (!dev) continue;
-				work.push(carrierOf(dev).then(function (on) {
-					if (on) setValue(it.span, presentText());
-				}));
+
+				fixProtocol(row);
+				fixCaption(row, dev);
+				work.push(fixCarrier(row, dev));
 			}
 			return Promise.all(work);
 		}).catch(function () {
