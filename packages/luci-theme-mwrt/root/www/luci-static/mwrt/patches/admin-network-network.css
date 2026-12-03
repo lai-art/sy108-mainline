@@ -121,7 +121,8 @@ html[data-darkmode="true"] {
 	border-left: 3px solid rgb(var(--zone-color-rgb));
 	border-radius: 9px;
 	padding: 6px 10px 6px 9px;
-	text-align: left;
+	/* 左列只有接口名和一行设备名，靠左会显得空；跟 LuCI 原本一样居中 */
+	text-align: center;
 }
 
 #maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) .ifacebox-head strong {
@@ -136,11 +137,11 @@ html[data-darkmode="true"] {
 	flex-direction: row !important;	/* 主题把它设成 column，不加 !important 会继续竖排 */
 	flex-wrap: wrap;
 	align-items: center;
-	justify-content: flex-start;
+	justify-content: center;
 	gap: 2px 6px;
 	padding: 8px 2px 0;
 	line-height: 1.4;
-	text-align: left;
+	text-align: center;
 }
 
 /* 图标外层容器默认是行内块，不改成 inline-flex 会和设备名挤成两行 */
@@ -187,8 +188,8 @@ html[data-darkmode="true"] {
 
 /* ---------- 中列：统计改成多列网格 ---------- */
 /* 统计列：按「这一列实际宽度」决定 1/2/3 列。
- * 之前用 auto-fit minmax(240px)，在 1920 宽的窗口下会铺成 4 列、每列 250px，
- * 长值（发送/接收 + 包数、IPv6）全部折行，挤成一团。 */
+ * 之前用 auto-fit minmax(240px)：1920 宽下会铺成 4 列、每列 250px，长值全部
+ * 折行；后来放开到 3 列又铺得太开（用户反馈「三列太宽」）。现在最多两列。 */
 #maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) > td[data-name="_ifacestat"] {
 	container-type: inline-size;
 }
@@ -202,12 +203,6 @@ html[data-darkmode="true"] {
 @container (min-width: 470px) {
 	#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td[data-name="_ifacestat"] > div {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
-	}
-}
-
-@container (min-width: 820px) {
-	#maincontent tr:has(> td[data-name="_ifacestat"]):not(#mwrt-nope) td[data-name="_ifacestat"] > div {
-		grid-template-columns: repeat(3, minmax(0, 1fr));
 	}
 }
 
