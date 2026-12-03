@@ -1,1 +1,253 @@
-@media not (min-width:48rem){[data-name=bridge-vlan]>div{overflow:visible!important}}
+/* 网络 → 接口：把 LuCI 原生表格改造成卡片列表
+ *
+ * 这页原本几乎没有自己的样式，直接用 LuCI 的表格：整块高饱和的 zone 色块、
+ * 统计是一竖列纯文本、操作列被内联 min-width:363px 撑开，中间留一大片空白。
+ * 这里只做样式，不动 DOM（行结构、按钮、字段都由 LuCI 生成）。
+ *
+ * 两个坑：
+ * 1) 主题的 --px-* 设计变量只定义在 .udx-proxy-page 作用域里，这页取不到，
+ *    直接用会让 border / background 变成无效声明（元素上什么都看不到）。
+ *    所以这里按同样的取值另立一份，挂在接口表格上。
+ * 2) 主题里表格相关规则普遍带 #maincontent 和 :not(#mwrt-nope) 提权 ——
+ *    后者是个"假 ID"，用来把优先级顶到 2 个 ID。不照写就压不住：
+ *    实测同一条规则里 display/padding 生效、border/background/border-radius
+ *    却全部被主题的 `.tr` 规则盖掉（哪怕加了 !important，因为权重仍低）。
+ *    补丁样式表是运行时最后插入的，同权重下靠后者胜出。
+ */
+
+#maincontent .cbi-section-tbody:has(> tr[id^="cbi-network-"]:not(#mwrt-nope)) {
+	--nr-acc: #0d9488;
+	--nr-acc-ink: #0f766e;
+	--nr-ink: var(--t1, #1f2937);
+	--nr-ink2: var(--t2, #5b6472);
+	--nr-line: color-mix(in srgb, var(--t2, #5b6472) 14%, transparent);
+	--nr-soft: color-mix(in srgb, var(--t2, #5b6472) 5%, transparent);
+	--nr-card: var(--background-color-high, #fff);
+	display: block;
+}
+
+html[data-darkmode="true"] #maincontent .cbi-section-tbody:has(> tr[id^="cbi-network-"]:not(#mwrt-nope)) {
+	--nr-acc: #14b8a6;
+	--nr-acc-ink: #5eead4;
+	--nr-ink: #e7ecf3;
+	--nr-ink2: #9aa6b8;
+	--nr-line: rgba(255, 255, 255, .1);
+	--nr-soft: rgba(255, 255, 255, .04);
+	--nr-card: #1b202a;
+}
+
+/* ---------- 行 → 卡片 ---------- */
+#maincontent tr.tr.cbi-section-table-row[id^="cbi-network-"]:not(#mwrt-nope) {
+	display: grid;
+	grid-template-columns: 172px minmax(0, 1fr) auto;
+	align-items: start;
+	column-gap: 20px;
+	padding: 14px 16px;
+	margin-bottom: 10px;
+	border: 1px solid var(--nr-line) !important;
+	border-radius: 14px !important;
+	background: var(--nr-card) !important;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+	transition: border-color .16s ease, box-shadow .16s ease;
+}
+
+#maincontent tr.tr.cbi-section-table-row[id^="cbi-network-"]:not(#mwrt-nope):hover {
+	border-color: color-mix(in srgb, var(--nr-acc) 34%, transparent) !important;
+	box-shadow: 0 3px 12px rgba(15, 23, 42, .07);
+}
+
+/* LuCI 会给单元格写内联 width（实测统计列 447px，而网格轨道有 600px），
+ * 结果内容只占左边一截，右边留一大片空白。这里统一放开，让单元格铺满轨道。 */
+#maincontent tr.tr.cbi-section-table-row[id^="cbi-network-"]:not(#mwrt-nope) > td {
+	display: block;
+	width: auto !important;
+	max-width: none !important;
+	padding: 0;
+	border: 0;
+	text-align: left;
+}
+
+/* ---------- 左列：接口身份 ---------- */
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) .ifacebox {
+	width: auto;
+	border: 0;
+	background: transparent;
+}
+
+/* 色块降饱和：只留左侧 3px 强调条 + 淡淡底色，zone 颜色仍然可辨识 */
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) .ifacebox-head {
+	background: color-mix(in srgb, rgb(var(--zone-color-rgb)) 15%, transparent) !important;
+	color: var(--nr-ink) !important;
+	border-left: 3px solid rgb(var(--zone-color-rgb));
+	border-radius: 9px;
+	padding: 6px 10px 6px 9px;
+	text-align: left;
+}
+
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) .ifacebox-head strong {
+	font-size: 13.5px;
+	font-weight: 650;
+	letter-spacing: .01em;
+}
+
+/* 图标、子设备、设备名排成一行：原来中间有个 <br>，把左列撑成一块空卡片 */
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) .ifacebox-body {
+	display: flex;
+	flex-direction: row !important;	/* 主题把它设成 column，不加 !important 会继续竖排 */
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 2px 6px;
+	padding: 8px 2px 0;
+	line-height: 1.4;
+	text-align: left;
+}
+
+/* 图标外层容器默认是行内块，不改成 inline-flex 会和设备名挤成两行 */
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) .ifacebox-body > .cbi-tooltip-container {
+	display: inline-flex;
+	align-items: center;
+}
+
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) .ifacebox-body > br {
+	display: none;
+}
+
+/* 图标上的悬停气泡（Type/Device/MAC/RX/TX）和右边统计列完全重复，
+ * 但它即使隐藏也占着 35px 高度，把左列撑成一块空卡片，这里直接不显示。 */
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) .ifacebox-body .cbi-tooltip {
+	display: none !important;
+}
+
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) .ifacebox-body img.middle {
+	width: 16px;
+	height: 16px;
+	opacity: .7;
+	vertical-align: -3px;
+}
+
+/* 设备名做成等宽小胶囊 */
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) .ifacebox-body > small {
+	display: inline-block;
+	margin-top: 0;
+	padding: 1px 7px;
+	border-radius: 999px;
+	background: var(--nr-soft);
+	color: var(--nr-ink2);
+	font-family: ui-monospace, Menlo, Consolas, monospace;
+	font-size: 10.5px;
+	line-height: 1.7;
+}
+
+/* ---------- 中列：统计改成多列网格 ---------- */
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) td[data-name="_ifacestat"] > div {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 2px 26px;
+}
+
+/* 原来的 <br> 换行交给网格，否则每格后面都多一行空 */
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) td[data-name="_ifacestat"] br {
+	display: none;
+}
+
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) td[data-name="_ifacestat"] .nowrap {
+	display: flex;
+	align-items: baseline;
+	gap: 7px;
+	min-width: 0;
+	overflow-wrap: anywhere;
+	font-size: 12.5px;
+	line-height: 1.55;
+	color: var(--nr-ink);
+	font-variant-numeric: tabular-nums;
+}
+
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) td[data-name="_ifacestat"] .nowrap strong {
+	flex: 0 0 auto;
+	font-weight: 400;
+	font-size: 11.5px;
+	color: var(--nr-ink2);
+}
+
+/* ---------- 右列：操作 ---------- */
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) td.cbi-section-actions {
+	min-width: 0 !important;
+	width: auto !important;
+	align-self: center;
+}
+
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) td.cbi-section-actions > div {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 8px;
+	max-width: 224px;
+}
+
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) td.cbi-section-actions .cbi-button {
+	min-width: 0;
+	padding: 5px 13px;
+	border-radius: 9px;
+	font-size: 12px;
+	line-height: 1.55;
+}
+
+/* 当前不可用的那个按钮压到很淡，别和可用按钮抢注意力 */
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) td.cbi-section-actions .cbi-button[disabled],
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) td.cbi-section-actions .cbi-button.disabled {
+	opacity: .34;
+}
+
+/* 编辑=主色，删除=危险描边，其余保持中性 */
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) td.cbi-section-actions .cbi-button-edit {
+	background: color-mix(in srgb, var(--nr-acc) 14%, transparent);
+	border: 1px solid color-mix(in srgb, var(--nr-acc) 42%, transparent);
+	color: var(--nr-acc-ink);
+}
+
+#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) td.cbi-section-actions .cbi-button-remove {
+	background: transparent;
+	border: 1px solid color-mix(in srgb, #dc2626 32%, transparent);
+	color: #b91c1c;
+}
+
+html[data-darkmode="true"] #maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) td.cbi-section-actions .cbi-button-remove {
+	color: #f87171;
+	border-color: color-mix(in srgb, #f87171 34%, transparent);
+}
+
+/* ---------- 添加按钮：虚线卡片，和上面同族 ---------- */
+#maincontent .cbi-button-add {
+	border: 1px dashed color-mix(in srgb, var(--nr-acc, #0d9488) 46%, transparent) !important;
+	background: transparent !important;
+	color: var(--nr-acc-ink, #0f766e) !important;
+	border-radius: 10px !important;
+	padding: 6px 14px !important;
+}
+
+html[data-darkmode="true"] #maincontent tr.tr.cbi-section-table-row[id^="cbi-network-"]:not(#mwrt-nope) {
+	box-shadow: none;
+}
+
+/* ---------- 窄屏：一列，操作靠左 ---------- */
+@media not (min-width: 48rem) {
+	#maincontent tr.tr.cbi-section-table-row[id^="cbi-network-"]:not(#mwrt-nope) {
+		grid-template-columns: minmax(0, 1fr);
+		row-gap: 12px;
+	}
+
+	#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) td.cbi-section-actions > div {
+		justify-content: flex-start;
+		max-width: none;
+	}
+
+	#maincontent tr[id^="cbi-network-"]:not(#mwrt-nope) td[data-name="_ifacestat"] > div {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	/* 原有的一条：桥接 VLAN 里的长值不裁切 */
+	[data-name=bridge-vlan] > div {
+		overflow: visible !important;
+	}
+}
