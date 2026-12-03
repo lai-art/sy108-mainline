@@ -15,8 +15,17 @@ Build/Prepare = $(call SY108/Prepare,$(PKG_BUILD_DIR))
 # 默认的 PKG_SOURCE 解包流程，所以在 Prepare 里自己下、自己校验、自己解压。
 # 下到 DL_DIR 里做缓存，重复构建不再走网络；hash 对不上直接失败，不装可疑文件。
 # gh-proxy 是备用源：CI 里直连 GitHub 偶尔会断。
-MIHOMO_ASSET:=mihomo-linux-arm64-$(PKG_VERSION).gz
-MIHOMO_URL:=https://github.com/MetaCubeX/mihomo/releases/download/$(PKG_VERSION)/$(MIHOMO_ASSET)
+#
+# ⚠️ MetaCubeX 的 tag 和资产名都带 v 前缀：tag 是 v1.19.34，资产是
+# mihomo-linux-arm64-v1.19.34.gz。PKG_VERSION 必须保持不带 v（OpenWrt 的版本
+# 语义要它），所以这里单独拆一个 MIHOMO_TAG 出来拼 URL。
+# 2026-12-02 起连续 6 次构建全挂在这一条：直连和 gh-proxy 都返回 404，
+# 报 "mihomo: 二进制下载失败"，看上去像网络问题，其实是自己拼错了 URL。
+# 同目录的 files/usr/libexec/mihomo-fetch 一直是正确的（VERSION 默认 v1.19.34），
+# 两处口径必须一致，改一处就要改另一处。
+MIHOMO_TAG:=v$(PKG_VERSION)
+MIHOMO_ASSET:=mihomo-linux-arm64-$(MIHOMO_TAG).gz
+MIHOMO_URL:=https://github.com/MetaCubeX/mihomo/releases/download/$(MIHOMO_TAG)/$(MIHOMO_ASSET)
 MIHOMO_SHA256:=daaf78a6240a282cdfd75bcbf98fe321f6bd52765cc29e79f344191198f0b50f
 MIHOMO_GZ:=$(DL_DIR)/$(MIHOMO_ASSET)
 
