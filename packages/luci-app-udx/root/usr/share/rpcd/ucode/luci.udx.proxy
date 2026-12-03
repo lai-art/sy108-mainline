@@ -15,7 +15,7 @@
 
 'use strict';
 
-import { popen, readfile, writefile } from 'fs';
+import { popen, readfile, writefile, unlink } from 'fs';
 
 const API = 'http://127.0.0.1:9090';
 const CONF = '/etc/mihomo/config.yaml';
@@ -161,20 +161,99 @@ function uci_sources() {
 	return out;
 }
 
-/* 写 uci 之后重建配置并让内核热加载，不重启进程、不断节点切换。
- * mihomo 的 PUT /configs 接受 {"path": "..."} 热重载。 */
-function rebuild() {
-	let out = sh("/usr/libexec/mihomo-gen && " +
-		"curl -s -m 10 -X PUT -H 'Content-Type: application/json' " +
-		"-d '{\"path\":\"/etc/mihomo/config.yaml\"}' " +
-		"http://127.0.0.1:9090/configs?force=true 2>&1");
-	return trim(out);
+/* 内核是否在跑。加订阅源**不再**顺手把它拉起来 —— 加源是「配置」，
+ * 启动是「服务」，混在一起会让用户没点启动就看到进程在跑（2026-12-03 反馈）。
+ *
+ * 放在 rebuild() 之前：ucode 的函数声明不做提升（实测 2026-12-03，
+ * 放到后面调用会抛 not a function，ubus 侧只看到 "Unknown error"）。 */
+function coreRunning() {
+	return trim(sh('/etc/init.d/mihomo running >/dev/null 2>&1; echo $?')) == '0';
 }
 
-/* 名称校验：ucode 不支持正则字面量，用 match() 实现。
- * 只允许 ASCII 字母数字下划线连字符，长度 1-32，防止 uci 段名注入。 */
+/* 写 uci 之后重建配置并让内核热加载，不重启进程、不断节点切换。
+ * mihomo 的 PUT /configs 接受 {"path": "..."} 热重载。 */
+/* 重新生成配置并让内核热加载，返回一段给前端看的文本：
+ *   'ok'    成功
+ *   'none'  已经没有启用的订阅源（配置已按出厂态清掉）
+ *   其他    失败原因，调用方用 /失败/ 判定
+ *
+ * 为什么不再写成 `gen && curl` 一条链：链式写法拿不到 gen 自己的退出码，
+ * 而「无源」和「校验不过」必须走不同分支 —— 前者要清掉旧配置，后者必须
+ * 保留（旧配置仍然有效）。 */
+function rebuild() {
+	let gen = trim(sh('/usr/libexec/mihomo-gen 2>&1'));
+
+	/* gen 在没有启用源时会 die，并且故意保留旧配置。但我们刚刚把最后一个
+	 * 源删掉了：旧配置里的 proxy-provider 指向已经不存在的段，留着它就是
+	 * 给内核埋雷 —— 下次谁把进程拉起来，加载到的都是一堆拉不到的 provider。
+	 * 直接删掉，回到「还没有配置」的出厂态，和 init.d/mihomo 里
+	 * 「无源就 return 0」保持一致。 */
+	if (match(gen, /没有启用的订阅源/) != null) {
+		unlink(CONF);
+		return 'none';
+	}
+
+	/* gen 成功时只输出一行 ok。这里必须自己加「失败：」前缀：
+	 * gen 的报错原文是「mihomo-gen: 生成的配置未通过校验…」，
+	 * 不含「失败」二字，不加前缀调用方的 /失败/ 判断会漏掉，
+	 * 前端就会误报成功而实际没有落盘。 */
+	if (gen != 'ok')
+		return '失败：' + gen;
+
+	/* 内核没跑就不用热加载了：PUT /configs 发过去只会连不上，
+	 * curl 把 "Connection refused" 原样吐回来，上层会把「加源成功」
+	 * 误判成失败。配置已经落盘，用户点「启动」时自然会被加载。 */
+	if (!coreRunning())
+		return 'pending';
+
+	let out = trim(sh("curl -s -m 10 -X PUT -H 'Content-Type: application/json' " +
+		"-d '{\"path\":\"/etc/mihomo/config.yaml\"}' " +
+		"http://127.0.0.1:9090/configs?force=true 2>&1"));
+	return out == '' ? 'ok' : out;
+}
+
+/* 后台触发一次 GET，不等待结果。
+ *
+ * mihomo 的 provider 健康检查是**同步**的：请求要挂到该 provider 里所有
+ * 节点都测完才返回。免费机场动辄几百个节点，4G 上要几分钟，用 api() 的
+ * -m 8 去等必然超时 —— curl 拿到 000，前端就报 "free18: HTTP 000"。
+ * 所以这里把 curl 丢到后台（输出重定向到 /dev/null，脱离 rpcd 的管道），
+ * 立刻返回；结果由前端隔一会儿读 /proxies 里的 delay 自行呈现。 */
+function apiAsync(path) {
+	sh("( curl -s -o /dev/null --max-time 600 '" + API + path + "' >/dev/null 2>&1 & )");
+}
+
+/* 段名校验：ucode 不支持正则字面量，用 match() 实现。
+ * 只允许 ASCII 字母数字下划线连字符，长度 1-32，防止 uci 段名注入。
+ * 注意这只管「段名」—— 用户看到的显示名允许中文，走 validLabel()。 */
 function validName(name) {
 	return match(name, /^[A-Za-z0-9_-]{1,32}$/) != null;
+}
+
+/* 显示名校验：允许中文，只挡掉会把写 uci 的那行 shell 弄崩的字符。
+ *
+ * 为什么不能直接拿显示名当段名：uci 段名只接受 ASCII，而 mihomo-gen 又
+ * 拿段名当 proxy-provider 的名字写进 config.yaml 的 use: 列表。中文名在
+ * 这两处都会断，所以显示名单独存 option name，段名另生成。 */
+function validLabel(label) {
+	if (length(label) > 32) return false;
+	/* 单引号会截断 uci set 用的单引号串；反斜杠和换行会把脚本行撕开；
+	 * 竖线是 uci_sources() 回传时的字段分隔符，混进去会串行 */
+	if (match(label, /['"\\\n\r\t|]/) != null) return false;
+	return true;
+}
+
+/* 给中文名生成一个 ASCII 段名：src_ + 8 位十六进制。
+ * 撞名就重摇（概率极低，但 uci 段名冲突会静默覆盖别人的订阅，必须查）。 */
+function genSlug() {
+	for (let i = 0; i < 8; i++) {
+		let h = trim(sh("head -c 16 /dev/urandom | md5sum 2>/dev/null | cut -c1-8"));
+		if (h == '') h = substr(sprintf('%08x', time() + i), 0, 8);
+		let s = 'src_' + h;
+		if (trim(sh('uci -q get mihomo.' + s + ' >/dev/null 2>&1; echo $?')) != '0')
+			return s;
+	}
+	return 'src_' + substr(sprintf('%08x', time()), 0, 8);
 }
 
 /* ---------- 扩展功能用的小工具 ---------- */
@@ -315,6 +394,124 @@ function ruleList() {
 /* URL 校验：必须以 http:// 或 https:// 开头，后面非空白。 */
 function validUrl(url) {
 	return match(url, /^https?:\/\/\S+$/) != null;
+}
+
+/* 把 mihomo 的英文报错翻成人话。
+ *
+ * 原文长这样（都是内核里 provider 拉取 / 解析阶段抛的）：
+ *   yaml: line 46: mapping values are not allowed in this context,
+ *   convert v2ray subscribe error format invalid
+ *   file doesn't have any proxy
+ * 用户看这两句完全不知道要改哪里（2026-12-03 实拍反馈），
+ * 所以这里按特征分类翻译。认不出的原样返回，别把信息吃掉。
+ */
+function explainErr(msg) {
+	let m = '' + (msg ?? '');
+	let s = trim(m);
+
+	if (match(s, /convert v2ray subscribe/i) != null)
+		return '这个订阅既不是 Clash 格式，内核也没法把它当 v2ray 订阅转换';
+	if (match(s, /mapping values are not allowed|did not find expected|cannot unmarshal|yaml: line|found character that cannot/i) != null)
+		return '订阅内容不是合法的 YAML —— 常见原因是地址填成了网页（GitHub 要用 raw 链接，不能是 /blob/ 页面），或者源站返回了报错页';
+	if (match(s, /doesn'?t have any proxy|no proxies/i) != null)
+		return '订阅里一个节点都没有（proxies 为空），源站可能已经失效';
+	if (match(s, /Resource not found|404/i) != null)
+		return '内核里没有这条订阅源 —— 它可能被禁用了，或者内核还没加载到新配置';
+	if (match(s, /timeout|timed out|deadline/i) != null)
+		return '拉取超时 —— 源站响应太慢，或被网络挡住了';
+	if (match(s, /x509|certificate|tls:/i) != null)
+		return 'TLS 证书校验失败 —— 源站的 https 证书有问题';
+	if (match(s, /no such host|connection refused|dial tcp|network is unreachable/i) != null)
+		return '连不上源站（域名解析失败或被重置）';
+	if (s == '') return '内核没有返回原因';
+	return s;
+}
+
+/* 真去拉一遍，判断这个地址给的是不是能用的订阅。
+ *
+ * 为什么要在加源时预检：坏源写进 uci 之后，用户只会在几天后看到一条
+ * 「更新失败：yaml: line 46…」，既不知道是哪个源、也不知道错在哪
+ * （2026-12-03 实拍）。这里在写入前就把结论说清楚，坏源根本进不来。
+ *
+ * 返回 { ok:true, nodes:N } / { ok:true, warn:'…' } / { ok:false, error:'…' } */
+function probeUrl(url) {
+	if (!validUrl(url)) return { ok: false, error: 'URL 必须以 http:// 或 https:// 开头' };
+	if (match(url, /["\\\n\r$`]/) != null)
+		return { ok: false, error: 'URL 里不能包含引号、反斜杠、$ 或反引号' };
+
+	let tmp = '/tmp/.udx-probe.yaml';
+	sh('rm -f ' + tmp);
+
+	/* -L 跟跳转：机场订阅地址大量用 302。
+	 * -A 装成内核的 UA：有些机场按 UA 决定返回 YAML 还是"请用客户端"的网页，
+	 * 用 curl 默认 UA 测出来的结论会和内核实际拉到的对不上。
+	 * 拉两次：这台设备的网络（4G，无 IPv6 路由）经常第一次超时第二次就通，
+	 * 只试一次会把"网络抖一下"误判成"源坏了"。
+	 *
+	 * 不要加 --connect-timeout：实测（2026-12-03）带它就必失败 ——
+	 * Cloudflare 的域名解析出 IPv6，设备没有 IPv6 路由，curl 的 happy-eyeballs
+	 * 在「连接超时」模式下等不到回退到 IPv4 就报 000；只给总超时 -m 反而正常。
+	 * 同一条命令：无 --connect-timeout → 200 / 1.4s，带 → 000 / 0.7s。 */
+	let out = '';
+	for (let attempt = 0; attempt < 2; attempt++) {
+		out = trim(sh("curl -sL -A 'clash.meta' -m 20 -o " + tmp +
+			" -w '%{http_code} %{content_type} %{size_download}' \"" + url + "\" 2>/dev/null"));
+		if (match(out, /^200 /) != null) break;
+	}
+
+	let f = split(out, ' ');
+	let code = f[0] ?? '';
+	let ctype = f[1] ?? '';
+	let size = +(f[2] ?? 0);
+
+	/* 下面三种是「拉不回来」，不一定是源的错：可能是请求头（机场常按
+	 * User-Agent 发不同内容）、地区限制、或者源站临时抽风。标成 soft，
+	 * 由调用方决定是拦还是只警告 —— 内核用的请求头和 curl 不完全一样。 */
+	if (code == '' || code == '000')
+		return { ok: false, soft: 1, error: '连不上这个地址（域名解析失败或连接被拒绝）' };
+	if (code != '200')
+		return { ok: false, soft: 1, error: '地址返回 HTTP ' + code + '，不是一个能下载的订阅' };
+	if (size < 8)
+		return { ok: false, soft: 1, error: '地址返回的是空内容' };
+
+	let body = readfile(tmp) ?? '';
+	unlink(tmp);
+
+	/* GitHub 的 /blob/ 页面也回 200，但下回来是一坨 HTML，
+	 * 内核会在第 46 行左右报 "mapping values are not allowed"。 */
+	if (match(ctype, /html/i) != null || substr(trim(body), 0, 1) == '<')
+		return { ok: false, error: '这个地址返回的是网页而不是订阅内容（GitHub 请用 raw 链接，不要用 /blob/ 页面）' };
+
+	let lines = split(body, '\n');
+	let idx = -1, nodes = 0;
+
+	for (let i = 0; i < length(lines); i++)
+		if (match(lines[i], /^[ \t]*proxies[ \t]*:/) != null) {
+			idx = i;
+			break;
+		}
+
+	if (idx < 0) {
+		/* 不是 Clash 格式。mihomo 能认 base64 编码的 v2ray 订阅（自建源常见），
+		 * 也可能认不出来，所以只提示、不拦，让内核去试。 */
+		if (match(trim(body), /^[A-Za-z0-9+\/= \r\n\t]+$/) != null)
+			return { ok: true, warn: '这是 v2ray 订阅（不是 Clash 格式），内核会尝试自动转换' };
+		return { ok: false, error: '内容里没有 proxies 列表，不是可用的 Clash 订阅' };
+	}
+
+	/* 数一下 proxies: 段里的 "-" 条目，缩进回到顶层就说明段结束了。
+	 * 判断"顶层"时不能把连字符算进去 —— 0 缩进的 "- {name: …}" 也是节点。 */
+	for (let i = idx + 1; i < length(lines); i++) {
+		let l = lines[i];
+		if (trim(l) == '') continue;
+		if (match(l, /^[A-Za-z_]/) != null) break;
+		if (match(l, /^[ \t]*-/) != null) nodes++;
+	}
+
+	if (nodes == 0)
+		return { ok: false, error: '订阅里一个节点都没有（proxies 为空），源站可能已经失效' };
+
+	return { ok: true, nodes: nodes };
 }
 
 /* 内部组名，不是订阅，报出来会让「拉取结果」看着很乱 */
@@ -468,18 +665,34 @@ const methods = {
 	update: {
 		args: { name: '' },
 		call: function(req) {
-			let name = req.args.name ?? '';
+			let name = trim(req.args.name ?? '');
 
-			/* 更新单个：直接 PUT 该 provider */
+			/* 更新单个：先确认这个源还在、还启用、内核在跑。
+			 * 直接 PUT 一个不存在的 provider 只会拿到 mihomo 的
+			 * {"message":"Resource not found"}，前端原样显示，
+			 * 用户不知道是"禁用了"还是"内核没起来"（2026-12-03 实拍）。 */
 			if (name != '') {
+				if (trim(sh("uci -q get 'mihomo." + name + "' 2>/dev/null")) != 'source')
+					return { ok: false, error: '不是订阅源标识', provider: name };
+				if (trim(sh("uci -q get 'mihomo." + name + ".enabled' 2>/dev/null")) == '0')
+					return { ok: false, error: '这条订阅源已禁用，先启用再更新', provider: name };
+				if (!running())
+					return { ok: false, error: '内核没在运行，先在左边点「启动」', provider: name };
+
 				let r = api('/providers/proxies/' + name, 'PUT');
-				return { ok: r.ok, error: r.ok ? null : r.error, provider: name };
+				return { ok: r.ok, error: r.ok ? null : explainErr(r.error), provider: name };
 			}
 
 			/* 更新全部：先拿 provider 列表，再逐个更新。
 			 * INTERNAL 里的内部组不参与更新。 */
 			let list = api('/providers/proxies');
-			if (!list.ok) return { ok: false, error: list.error, provider: 'all' };
+			if (!list.ok) return { ok: false, error: explainErr(list.error), provider: 'all' };
+
+			/* provider 名是段名（src_xxxxxxxx），报错要给孩子看显示名 */
+			let label = {};
+			let srcs = uci_sources();
+			for (let i = 0; i < length(srcs); i++)
+				label[srcs[i].sec] = srcs[i].name;
 
 			let names = [];
 			let provs = (list.data && list.data.providers) ? list.data.providers : {};
@@ -492,13 +705,36 @@ const methods = {
 			for (let i = 0; i < length(names); i++) {
 				let r = api('/providers/proxies/' + names[i], 'PUT');
 				if (r.ok) done++;
-				else push(failed, names[i] + ':' + r.error);
+				else push(failed, (label[names[i]] ?? names[i]) + '：' + explainErr(r.error));
 			}
 
 			if (length(failed) == 0)
 				return { ok: true, error: null, provider: 'all', updated: done };
-			return { ok: false, error: '部分更新失败（成功 ' + done + ' 个）',
+			return { ok: false,
+				error: '有 ' + length(failed) + ' 个订阅源没更新成功',
 				provider: 'all', updated: done, failed: failed };
+		}
+	},
+
+	/* 源站自检：不动配置、不碰内核，只把订阅地址拉一遍看内容对不对。
+	 * 禁用的源、坏掉的源都能测 —— 回答「这个源到底还能不能用」。 */
+	check: {
+		args: { name: '' },
+		call: function(req) {
+			let sec = trim(req.args.name ?? '');
+			let srcs = uci_sources(), url = '', label = sec;
+
+			for (let i = 0; i < length(srcs); i++)
+				if (srcs[i].sec == sec) {
+					url = srcs[i].url;
+					label = srcs[i].name;
+				}
+
+			if (url == '') return { ok: false, error: '找不到这条订阅源', name: sec };
+
+			let r = probeUrl(url);
+			return { ok: r.ok, error: r.error ?? null, warn: r.warn ?? null,
+				nodes: r.nodes ?? null, name: label, sec: sec };
 		}
 	},
 
@@ -508,33 +744,67 @@ const methods = {
 	add: {
 		args: { name: '', url: '', interval: '43200', enabled: '1' },
 		call: function(req) {
-			let name = trim(req.args.name ?? '');
+			/* args.name 是「显示名」，用户可以写中文；段名另算。
+			 * 两者必须分开：uci 段名只接受 ASCII，mihomo-gen 又会拿段名当
+			 * proxy-provider 名写进 config.yaml 的 use: 列表，中文在那条
+			 * 链路上走不通。所以段名生成 src_xxxxxxxx，中文存 option name。 */
+			let label = trim(req.args.name ?? '');
 			let url = trim(req.args.url ?? '');
 			let iv = trim(req.args.interval ?? '43200');
 			let en = (req.args.enabled ?? '1') == '0' ? '0' : '1';
 
-			if (name == '') return { ok: false, error: '订阅源名称不能为空' };
-			if (!validName(name))
-				return { ok: false, error: '名称只能包含字母、数字、下划线、连字符（32 字符内）' };
+			if (label == '') return { ok: false, error: '订阅源名称不能为空' };
+			if (!validLabel(label))
+				return { ok: false, error: '名称不能超过 32 个字符，且不能包含引号、反斜杠或换行' };
 			if (url == '') return { ok: false, error: '订阅 URL 不能为空' };
 			if (!validUrl(url))
 				return { ok: false, error: 'URL 必须以 http:// 或 https:// 开头' };
+			/* url 是用双引号塞进 shell 的，反引号/$ 在里面会被展开 */
+			if (match(url, /["\\\n\r$`]/) != null)
+				return { ok: false, error: 'URL 里不能包含引号、反斜杠、$ 或反引号' };
 
 			let ivN = +iv;
 			if (!(ivN > 0) || ivN > 604800) ivN = 43200;
 
-			/* 重名检查：段名已存在就报错，不静默覆盖 */
-			let chk = sh('uci -q get mihomo.' + name + '.url >/dev/null 2>&1; echo $?');
-			if (trim(chk) == '0') return { ok: false, error: '同名订阅源已存在：' + name };
+			/* 先真拉一遍再决定要不要写进 uci。内容坏掉的源（填了网页地址、
+			 * 源站已经不产节点）进来之后，用户只会在几天后看到一条
+			 * 「更新失败：yaml: line 46…」，既不知道是哪个源也不知道错在哪。
+			 * 这里在写入前就把结论说清楚。
+			 *
+			 * 拉不回来的（403、超时、DNS）不拦，只警告：机场常按 UA 发不同
+			 * 内容，内核对得上、curl 对不上是有可能的。 */
+			let probe = probeUrl(url);
+			if (!probe.ok && !probe.soft)
+				return { ok: false, error: probe.error };
 
-			/* name 已校验为安全 ASCII，url 用双引号包裹。
+			let warn = probe.ok ? (probe.warn ?? null)
+				: ('源站现在拉不通（' + probe.error + '），内核稍后可能能拉到');
+
+			/* 查重按显示名：用户眼里的「同名」是中文名一样，不是段名一样 */
+			let exist = uci_sources();
+			for (let i = 0; i < length(exist); i++)
+				if (exist[i].name == label)
+					return { ok: false, error: '同名订阅源已存在：' + label };
+
+			/* 纯 ASCII 的名字直接当段名，老数据和手写 uci 都能对上；
+			 * 含中文的一律生成 src_xxxxxxxx。 */
+			let sec = validName(label) ? label : genSlug();
+
+			/* ASCII 名字有可能撞上内置段（dns / settings / 某条 rule）。
+			 * 撞上时 `uci set mihomo.dns=source` 会静默失败（-q 把错吞了），
+			 * 后面几条 option 却照样写进那个段，最后「加成功了但没有这个源」，
+			 * 还把 DNS 配置塞了一堆垃圾。写之前先查，撞了就明确拒绝。 */
+			if (validName(label) && trim(sh("uci -q get 'mihomo." + sec + "' 2>/dev/null")) != '')
+				return { ok: false, error: '名称「' + label + '」已被内置配置项占用，请换一个' };
+
+			/* label 已挡掉单引号，可用单引号包裹；url 已挡掉双引号，用双引号包裹。
 			 * ucode 不支持数组 .join()，用循环拼脚本。 */
 			let bodyParts = [
-				'uci -q set mihomo.' + name + '=source',
-				'uci set mihomo.' + name + '.name=' + name,
-				'uci set mihomo.' + name + '.url="' + url + '"',
-				'uci set mihomo.' + name + '.interval=' + ivN,
-				'uci set mihomo.' + name + '.enabled=' + en,
+				'uci -q set mihomo.' + sec + '=source',
+				"uci set mihomo." + sec + ".name='" + label + "'",
+				'uci set mihomo.' + sec + '.url="' + url + '"',
+				'uci set mihomo.' + sec + '.interval=' + ivN,
+				'uci set mihomo.' + sec + '.enabled=' + en,
 				'uci commit mihomo'
 			];
 			let body = '';
@@ -549,7 +819,12 @@ const methods = {
 			 * 这时必须报错 —— 否则用户以为加上了，实际内核里没有。 */
 			if (match(msg, /失败/) != null)
 				return { ok: false, error: '配置未通过校验：' + msg, rebuild: msg };
-			return { ok: true, name: name, rebuild: msg };
+			/* 加源 ≠ 启动服务。以前这里会自动 /etc/init.d/mihomo start，
+			 * 结果用户只是"存个订阅"，进程却自己跑起来了（2026-12-03 反馈）。
+			 * 现在只落配置，启不启由「开机自启」开关或「启动」按钮决定。
+			 * running 回给前端，好让它决定要不要跟一句"点启动后生效"。 */
+			return { ok: true, name: label, sec: sec, rebuild: msg,
+				running: msg != 'pending', warn: warn, nodes: probe.ok ? (probe.nodes ?? null) : null };
 		}
 	},
 
@@ -560,7 +835,11 @@ const methods = {
 			let name = trim(req.args.name ?? '');
 			if (name == '') return { ok: false, error: '缺少订阅源名称' };
 			if (!validName(name))
-				return { ok: false, error: '名称只能包含字母、数字、下划线、连字符（32 字符内）' };
+				return { ok: false, error: '订阅源标识非法' };
+			/* 只允许动 source 段：name 来自前端，万一传了 dns / settings
+			 * 这类内置段名，`uci delete` 会把系统配置整段删掉。 */
+			if (trim(sh("uci -q get 'mihomo." + name + "' 2>/dev/null")) != 'source')
+				return { ok: false, error: '不是订阅源标识' };
 
 			let bodyParts = [
 				'uci -q delete mihomo.' + name,
@@ -591,7 +870,11 @@ const methods = {
 
 			if (name == '') return { ok: false, error: '缺少订阅源名称' };
 			if (!validName(name))
-				return { ok: false, error: '名称只能包含字母、数字、下划线、连字符（32 字符内）' };
+				return { ok: false, error: '订阅源标识非法' };
+			/* 只允许动 source 段：name 来自前端，万一传了 dns / settings
+			 * 这类内置段名，`uci delete` 会把系统配置整段删掉。 */
+			if (trim(sh("uci -q get 'mihomo." + name + "' 2>/dev/null")) != 'source')
+				return { ok: false, error: '不是订阅源标识' };
 
 			let bodyParts = [
 				'uci set mihomo.' + name + '.enabled=' + en,
@@ -628,71 +911,49 @@ const methods = {
 	 * 更关键的是：客户端断开**不会**取消测速。实测在 8 秒掐断之后，history
 	 * 里的新结果仍然从 59 条一路涨到 299 条，两分钟左右自己在后台跑完。
 	 * 所以超时（code=000）在这里的正确语义是「已经踢出去了」，不是失败。
-	 * 真失败只有一种：连 /version 都不通，那才是内核没起来。 */
+	 * 真失败只有一种：内核根本没在跑（coreRunning 为假）。那种情况当场
+	 * 说明白，别让用户盯着空列表等 30 秒。 */
 	healthcheck: {
 		args: { name: '' },
 		call: function(req) {
-			let name = req.args.name ?? '';
+			let name = trim(req.args.name ?? '');
 
-			/* mihomo 的 /providers/proxies 只收 GET —— 原来"全量测速"发的是
-			 * PUT /providers/proxies，内核直接回 405（2026-12-02 实测：
-			 * PUT→405、GET→200、GET /providers/proxies/PROXY/healthcheck→204）。
-			 * 单个 provider 走它自己的 healthcheck；全量则先 GET 列表拿到名字，
-			 * 再逐个 GET healthcheck。 */
+			/* 内核不在就别假装测速：后台 curl 会静默失败，前端等 30 秒后
+			 * 一无所获，用户还以为测过了。 */
+			if (!coreRunning())
+				return { ok: false, error: '内核未运行，请先点「启动」' };
 
-			/* 3 秒足够把请求送进去并让内核进入 HealthCheck()。等它返回才是错的
-			 * （要三分钟），所以超时（curl 的 code=000）在这里算「已触发」。 */
-			let KICK = 3, WAIT = 180;
-
-			let kick = function(p) {
-				let r = api('/providers/proxies/' + p + '/healthcheck', 'GET', null, KICK);
-				if (r.ok || r.error == 'HTTP 000')
-					return { ok: true };
-				return { ok: false, error: r.error };
-			};
-
+			/* 单个 provider：后台踢它自己的 healthcheck。
+			 * name 来自前端，会被拼进 URL，仍然过一遍 validName。 */
 			if (name != '') {
-				let r = kick(name);
-				if (!r.ok) {
-					/* 分不清是「内核死了」还是「只是慢」，用最快的一条查询确认。 */
-					let v = api('/version', 'GET', null, 3);
-					if (!v.ok)
-						return { ok: false, error: '内核无响应（' + (v.error ?? '') + '）' };
-				}
-				return { ok: true, started: true, name: name, wait: WAIT };
+				if (!validName(name))
+					return { ok: false, error: 'provider 名称非法' };
+				apiAsync('/providers/proxies/' + name + '/healthcheck');
+				return { ok: true, error: null, name: name, started: true, async: true };
 			}
 
-			let list = api('/providers/proxies', 'GET');
-			if (!list.ok) return { ok: false, error: list.error };
+			/* 全量：先 GET 列表拿名字（这一步很快，约 91 ms），再逐个后台触发。
+			 * 以前是逐个同步等结果，一个 provider 就要挂 8 秒，十几个源串下来
+			 * 前端早超时了，还全是 "xxx: HTTP 000"。 */
+			let list = api('/providers/proxies');
+			if (!list.ok) return { ok: false, error: explainErr(list.error) };
 
 			let names = [];
-			if (type(list.data) == 'object' && type(list.data.providers) == 'object')
-				for (let k in list.data.providers)
-					push(names, k);
-			if (length(names) == 0)
-				return { ok: false, error: '没有可测的代理提供者' };
+			let provs = (list.data && list.data.providers) ? list.data.providers : {};
+			for (let k in provs) {
+				if (INTERNAL[k] != null) continue;
+				if (!validName(k)) continue;
+				push(names, k);
+			}
 
-			let bad = [];
-			for (let n in names) {
-				let r = kick(n);
-				if (!r.ok) push(bad, n + ': ' + (r.error ?? '失败'));
-			}
-			if (length(bad) > 0) {
-				let v = api('/version', 'GET', null, 3);
-				if (!v.ok)
-					return { ok: false, error: '内核无响应（' + (v.error ?? '') + '）' };
-				/* 内核在线，只是这条 provider 拒绝/超时：仍然算已触发，
-				 * 把具体哪条有问题带回去给前端提示，不要整体报失败。 */
-				return { ok: true, started: true, name: '', wait: WAIT,
-					 warning: join('; ', bad), count: length(names) };
-			}
-			return {
-				ok: true,
-				started: true,
-				name: '',
-				wait: WAIT,
-				count: length(names)
-			};
+			if (length(names) == 0)
+				return { ok: false, error: '没有可测的代理提供者（先添加订阅源）' };
+
+			for (let i = 0; i < length(names); i++)
+				apiAsync('/providers/proxies/' + names[i] + '/healthcheck');
+
+			return { ok: true, error: null, name: '', started: true,
+				async: true, count: length(names) };
 		}
 	},
 

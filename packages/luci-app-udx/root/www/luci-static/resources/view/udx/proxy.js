@@ -32,6 +32,10 @@ var updateRPC = rpc.declare({
 var healthRPC = rpc.declare({
 	object: 'luci.udx.proxy', method: 'healthcheck', params: [ 'name' ], expect: { '': {} }, reject: true
 });
+/* 源站自检：只拉地址、不改配置，禁用的源也能测 */
+var checkRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'check', params: [ 'name' ], expect: { '': {} }, reject: true
+});
 var serviceRPC = rpc.declare({
 	object: 'luci.udx.proxy', method: 'service', params: [ 'action' ], expect: { '': {} }, reject: true
 });
@@ -90,10 +94,48 @@ var ruleExportRPC = rpc.declare({
 	object: 'luci.udx.proxy', method: 'rule_export', expect: { '': {} }, reject: true
 });
 
-var POLL_MS = 15000;
-/* 实时速率的刷新节拍。/connections 要带上全部连接详情（几十 KB），
+/* 主题 CSS 的 URL 带的是固件构建戳（?v=<build>）。只热更新文件、不动构建戳的话，
+ * 浏览器会继续用磁盘里那份旧样式 —— 界面上就是"改了样式没反应"（2026-12-03 踩过：
+ * 浮窗结构出来了但没有任何卡片样式）。这里再挂一份带修订号的引用兜底：
+ * 改样式时把 REV 往上推一位，URL 变了就必然重新拉取。
+ * 正式构建时构建戳本身会变，两份指向同一个文件，多出来的只是命中缓存。 */
+var CSS_REV = '20261203c';
+
+function udxCssRev() {
+	if (typeof document === 'undefined') return;
+	if (document.querySelector('link[data-udx-css-rev]')) return;
+
+	/* 拿主题自己声明的那份 mwrt-chrome.css 当基准：不硬编码路径，
+	 * 换主题 / 换 media 前缀都不会指错文件 */
+	var links = document.querySelectorAll('link[data-luci-mwrt-skin]');
+	var href = '';
+	for (var i = 0; i < links.length; i++) {
+		var h = links[i].getAttribute('href') || '';
+		if (h.indexOf('mwrt-chrome.css') >= 0) { href = h.split('?')[0]; break; }
+	}
+	if (!href) return;
+
+	var l = document.createElement('link');
+	l.rel = 'stylesheet';
+	l.href = href + '?v=udx-' + CSS_REV;
+	l.setAttribute('data-udx-css-rev', '1');
+	document.head.appendChild(l);
+}
+
+var POLL_MS = 15000;/* 实时速率的刷新节拍。/connections 要带上全部连接详情（几十 KB），
  * 4 秒一次在 203MB 的机器上是能接受的折中；再快就该上游削减开销了。 */
 var STAT_MS = 4000;
+
+/* 更新间隔（秒）说成人话。用户填的是 43200 这种数字，
+ * 界面上显示成「12 小时」才看得懂。 */
+function fmtInterval(sec) {
+	var s = +sec || 0;
+	if (s <= 0) return '仅手动';
+	if (s % 86400 == 0) return (s / 86400) + ' 天';
+	if (s % 3600 == 0) return (s / 3600) + ' 小时';
+	if (s % 60 == 0) return (s / 60) + ' 分钟';
+	return s + ' 秒';
+}
 
 /* 延迟分档上色：绿 < 400ms，黄 < 900ms，其余红。
  * 阈值按 4G 链路定 —— 有线宽带的"慢"在 4G 上已经算快了。 */
@@ -104,12 +146,29 @@ function delayClass(ms) {
 	return 'udx-lat-bad';
 }
 
+/* mihomo 的 updatedAt 是 RFC3339，而且带的是 UTC 时区标记（2026-12-03T13:13:20.277Z）。
+ * 早先这里直接截字符串里的时分，等于把 UTC 当本地时间显示，东八区会整整早 8 小时。
+ * 现在按字符串自带的时区标记换算成 epoch，再交给浏览器按本机时区渲染。 */
 function fmtTime(t) {
 	if (!t) return '—';
-	/* mihomo 给的 updatedAt 是 RFC3339，取到分钟就够 */
-	var m = String(t).match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
-	if (!m) return String(t);
-	return m[2] + '-' + m[3] + ' ' + m[4] + ':' + m[5];
+	var s = String(t);
+	var m = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?$/);
+	if (!m) return s;
+	/* mihomo 没成功拉过订阅时会给零值 0001-01-01T00:00:00Z，显示成横线 */
+	if (+m[1] < 1970) return '—';
+	var p = function (n) { return (n < 10 ? '0' : '') + n; };
+	/* 不带时区标记的按本地时间理解，原样输出 */
+	if (!m[7]) return m[2] + '-' + m[3] + ' ' + m[4] + ':' + m[5];
+	var ts = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+	if (m[7] !== 'Z') {
+		/* 偏移先去掉冒号再切，+08:00 和 +0800 两种写法都能算 */
+		var tzs = m[7].replace(':', '');
+		var sg = tzs.charAt(0) === '-' ? -1 : 1;
+		ts -= sg * (+tzs.substr(1, 2) * 3600 + +tzs.substr(3, 2) * 60) * 1000;
+	}
+	var d = new Date(ts);
+	if (isNaN(d.getTime())) return s;
+	return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
 }
 
 /* 字节速率。4G 链路上大部分时间在 KB/s 量级，MB/s 给两位小数才看得出变化。 */
@@ -136,6 +195,7 @@ return view.extend({
 
 	render: function (data) {
 		udx.injectStyles();
+		udxCssRev();
 		data = data || {};
 		this.st = data.status || {};
 		this.settings = (data.settings && data.settings.settings) || {};
@@ -148,10 +208,20 @@ return view.extend({
 
 		var self = this;
 
-		/* ---------- 顶部状态条 ---------- */
-		this.nodeRunning = E('span', { 'class': 'udx-pill' }, '—');
-		this.nodeNow = E('span', { 'class': 'udx-proxy-now' }, '—');
-		this.nodeVer = E('span', { 'class': 'udx-proxy-dim' }, '—');
+		/* ---------- 顶部：状态 + 实时速率 ----------
+		 * 状态决定下面所有卡片能不能用，是整页最要紧的一条信息，
+		 * 所以不再缩成一行灰色键值，改成标题级的大字 + 会呼吸的状态点。 */
+		this.nodeRunning = E('span', { 'class': 'udx-ph-state', 'data-state': 'off' });
+		this.nodeVer = E('span', { 'class': 'udx-ph-ver' }, '—');
+		this.nodeNow = E('span', { 'class': 'udx-ph-now' }, '—');
+
+		/* 实时速率拆成左右两个大数字。原来一行文本里塞了「上下行 + 连接数 +
+		 * 延迟 + 内存」四项，扫视时抓不到重点，数字还跟着位数左右乱跳。 */
+		this.nodeDown = E('b', {}, '—');
+		this.nodeDownU = E('em', {}, '');
+		this.nodeUp = E('b', {}, '—');
+		this.nodeUpU = E('em', {}, '');
+		this.nodeMeta = E('div', { 'class': 'udx-ph-meta' }, '—');
 
 		/* 分流模式三键：rule / global / direct。
 		 * 和下面「节点选择」的自动/手动不是一回事 —— 那个是选哪个节点出，
@@ -170,59 +240,101 @@ return view.extend({
 		}, '直连');
 
 		var modeBtns = E('div', {
-			'class': 'udx-proxy-mode-row',
+			'class': 'udx-proxy-mode-row udx-seg',
 			'style': 'margin-left:0'
 		}, [
 			this.btnModeRule, this.btnModeGlobal, this.btnModeDirect
 		]);
 
-		/* 实时速率由前端差分算：后端只给累计值。 */
-		this.nodeLive = E('span', { 'class': 'udx-proxy-dim' }, '—');
-
 		var btnRestart = E('button', {
-			'class': 'btn cbi-button cbi-button-action',
+			'class': 'btn cbi-button cbi-button-action udx-btn-restart',
 			'click': function () { self.doService('restart'); }
 		}, '重启内核');
 
-		var btnToggle = E('button', {
-			'class': 'btn cbi-button',
-			'click': function () {
-				self.doService(self.st.running ? 'stop' : 'start');
-			}
-		}, '启动/停止');
+		var btnStart = E('button', {
+			'class': 'btn cbi-button udx-btn-start',
+			'click': function () { self.doService('start'); }
+		}, '启动');
 
-		var statusCard = E('div', { 'class': 'udx-card udx-proxy-status' }, [
-			E('div', { 'class': 'udx-card-h' }, '代理内核'),
-			E('div', { 'class': 'udx-frame udx-proxy-status-in' }, [
-				E('div', { 'class': 'udx-proxy-row' }, [
-					E('span', { 'class': 'udx-proxy-k' }, '运行状态'),
-					this.nodeRunning
-				]),
-				E('div', { 'class': 'udx-proxy-row' }, [
-					E('span', { 'class': 'udx-proxy-k' }, '当前节点'),
-					this.nodeNow
-				]),
-				E('div', { 'class': 'udx-proxy-row' }, [
-					E('span', { 'class': 'udx-proxy-k' }, '内核版本'),
+		var btnStop = E('button', {
+			'class': 'btn cbi-button udx-btn-stop',
+			'click': function () { self.doService('stop'); }
+		}, '停止');
+
+		this.btnStart = btnStart;
+		this.btnStop = btnStop;
+
+		/* 按钮为什么是灰的，写在按钮左边。
+		 * 之前只有"变淡"这一个信号，用户看到的是一颗发灰的按钮，
+		 * 分不清是坏了、没配好、还是正在忙。 */
+		this.nodeHint = E('span', { 'class': 'udx-proxy-hint' }, '');
+
+		/* 开机自启：独立开关，默认关（出厂不自启）。
+		 * 点「启动」会顺手把它打开、点「停止」会关掉，所以手工开过之后
+		 * 下次开机还是开的；也可以单独切，不影响当前运行状态。 */
+		this.chkAuto = E('input', {
+			'type': 'checkbox',
+			'class': 'udx-switch-in',
+			'change': function (ev) { self.doToggleAuto(!!ev.target.checked); }
+		});
+		this.autoTxt = E('span', { 'class': 'udx-switch-txt' }, '关');
+		var autoCell = E('label', { 'class': 'udx-switch' }, [
+			this.chkAuto,
+			E('span', { 'class': 'udx-switch-track' }),
+			this.autoTxt
+		]);
+
+		/* 上半：左边状态，右边两个速率大数字。 */
+		var hero = E('div', { 'class': 'udx-ph' }, [
+			E('div', { 'class': 'udx-ph-l' }, [
+				E('div', { 'class': 'udx-ph-eyebrow' }, [
+					E('span', {}, '代理内核'),
 					this.nodeVer
+				]),
+				this.nodeRunning,
+				this.nodeNow
+			]),
+			E('div', { 'class': 'udx-ph-r' }, [
+				E('div', { 'class': 'udx-ph-kpi' }, [
+					E('span', { 'class': 'udx-ph-kl' }, '下行'),
+					E('span', { 'class': 'udx-ph-kv udx-ph-down' }, [ this.nodeDown, this.nodeDownU ])
+				]),
+				E('div', { 'class': 'udx-ph-kpi' }, [
+					E('span', { 'class': 'udx-ph-kl' }, '上行'),
+					E('span', { 'class': 'udx-ph-kv udx-ph-up' }, [ this.nodeUp, this.nodeUpU ])
+				]),
+				this.nodeMeta
+			])
+		]);
+
+		var statusCard = E('div', {
+			'class': 'udx-card udx-proxy-status',
+			'data-state': 'off'
+		}, [
+			hero,
+			E('div', { 'class': 'udx-ph-body' }, [
+				E('div', { 'class': 'udx-proxy-row' }, [
+					E('span', { 'class': 'udx-proxy-k' }, '开机自启'),
+					autoCell
 				]),
 				E('div', { 'class': 'udx-proxy-row' }, [
 					E('span', { 'class': 'udx-proxy-k' }, '分流模式'),
 					modeBtns
-				]),
-				E('div', { 'class': 'udx-proxy-row' }, [
-					E('span', { 'class': 'udx-proxy-k' }, '实时'),
-					this.nodeLive
-				]),
-				E('div', { 'class': 'udx-proxy-row udx-proxy-actions' }, [
-					btnToggle, btnRestart
 				])
+			]),
+			E('div', { 'class': 'udx-proxy-actions' }, [
+				this.nodeHint, btnStart, btnStop, btnRestart
 			])
 		]);
+		this.cardStatus = statusCard;
 
-		/* ---------- 订阅卡片 ---------- */
-		this.nodeSources = E('div', { 'class': 'udx-proxy-sources' });
-		this.nodeProviders = E('div', { 'class': 'udx-proxy-providers' });
+		/* ---------- 订阅源卡片 ----------
+		 * 主卡只留"有多少源、有多少节点能用"两个数字 + 两个动作。
+		 * 每条源的 URL / 间隔 / 节点数 / 启停 / 删除都放进「订阅源管理」浮窗 ——
+		 * 挤在右侧窄栏里既读不清，操作按钮也只能缩成小方块。 */
+		this.sumCount = E('b', { 'class': 'udx-src-sum-num' }, '—');
+		this.sumAlive = E('b', { 'class': 'udx-src-sum-num' }, '—');
+		this.sumAliveK = E('span', { 'class': 'udx-src-sum-k' }, '可用节点');
 
 		var btnUpdate = E('button', {
 			'class': 'btn cbi-button cbi-button-action',
@@ -234,20 +346,28 @@ return view.extend({
 			'click': function () { self.doHealth(''); }
 		}, '全量测速');
 
-		var btnAdd = E('button', {
+		var btnManage = E('button', {
 			'class': 'btn cbi-button cbi-button-action',
-			'click': function () { self.doAdd(); }
-		}, '添加订阅源');
+			'click': function () { self.doManage(); }
+		}, '订阅源管理');
 
 		this.nodeHealthHint = E('span', { 'class': 'udx-proxy-dim' }, '');
 
-		var providerCard = E('div', { 'class': 'udx-card' }, [
-			E('div', { 'class': 'udx-card-h' }, '订阅来源'),
+		var providerCard = E('div', { 'class': 'udx-card udx-c-src' }, [
+			E('div', { 'class': 'udx-card-h' }, '订阅源'),
 			E('div', { 'class': 'udx-frame udx-proxy-prov-wrap' }, [
-				this.nodeSources,
-				this.nodeProviders,
+				E('div', { 'class': 'udx-src-sum' }, [
+					E('div', { 'class': 'udx-src-sum-item' }, [
+						this.sumCount,
+						E('span', { 'class': 'udx-src-sum-k' }, '订阅源')
+					]),
+					E('div', { 'class': 'udx-src-sum-item' }, [
+						this.sumAlive,
+						this.sumAliveK
+					])
+				]),
 				E('div', { 'class': 'udx-proxy-actions-row' }, [
-					btnUpdate, btnHealth, btnAdd, this.nodeHealthHint
+					btnUpdate, btnHealth, btnManage, this.nodeHealthHint
 				])
 			])
 		]);
@@ -279,11 +399,14 @@ return view.extend({
 			'click': function () { self.doSelect('手动选择'); }
 		}, '手动');
 
-		var nodeCard = E('div', { 'class': 'udx-card' }, [
+		var nodeCard = E('div', { 'class': 'udx-card udx-c-node' }, [
 			E('div', { 'class': 'udx-card-h' }, [
 				E('span', {}, '节点选择'),
 				E('div', { 'class': 'udx-proxy-mode-row' }, [
-					this.nodeModeAuto, this.nodeModeManual, this.nodeCount
+					E('div', { 'class': 'udx-seg' }, [
+						this.nodeModeAuto, this.nodeModeManual
+					]),
+					this.nodeCount
 				])
 			]),
 			E('div', { 'class': 'udx-frame udx-proxy-node-wrap' }, [
@@ -302,7 +425,7 @@ return view.extend({
 			'click': function () { self.doTest(); }
 		}, '测试连通性');
 
-		var testCard = E('div', { 'class': 'udx-card' }, [
+		var testCard = E('div', { 'class': 'udx-card udx-c-test' }, [
 			E('div', { 'class': 'udx-card-h' }, '连通性'),
 			E('div', { 'class': 'udx-frame udx-proxy-test-wrap' }, [
 				this.nodeTest,
@@ -318,7 +441,7 @@ return view.extend({
 			'click': function () { self.doLogs(); }
 		}, '刷新日志');
 
-		var logCard = E('div', { 'class': 'udx-card' }, [
+		var logCard = E('div', { 'class': 'udx-card udx-c-log' }, [
 			E('div', { 'class': 'udx-card-h' }, '运行日志'),
 			E('div', { 'class': 'udx-frame udx-proxy-log-wrap' }, [
 				this.nodeLogs,
@@ -346,7 +469,7 @@ return view.extend({
 			'click': function () { self.doRuleExport(); }
 		}, '导出');
 
-		var ruleCard = E('div', { 'class': 'udx-card' }, [
+		var ruleCard = E('div', { 'class': 'udx-card udx-c-rule' }, [
 			E('div', { 'class': 'udx-card-h' }, [
 				E('span', {}, '分流规则'),
 				E('span', { 'class': 'udx-proxy-dim' }, '自定义优先于国内直连表')
@@ -397,7 +520,7 @@ return view.extend({
 			'click': function () { self.doSaveSettings(); }
 		}, '保存并重启内核');
 
-		var dnsCard = E('div', { 'class': 'udx-card' }, [
+		var dnsCard = E('div', { 'class': 'udx-card udx-c-dns' }, [
 			E('div', { 'class': 'udx-card-h' }, [
 				E('span', {}, 'DNS 与端口'),
 				E('span', { 'class': 'udx-proxy-dim' }, '改完需要重启内核')
@@ -405,7 +528,7 @@ return view.extend({
 			E('div', { 'class': 'udx-frame' }, [
 				E('div', { 'class': 'udx-proxy-row' }, [
 					E('span', { 'class': 'udx-proxy-k' }, '解析模式'),
-					E('div', { 'class': 'udx-proxy-mode-row', 'style': 'margin-left:0' }, [
+					E('div', { 'class': 'udx-proxy-mode-row udx-seg', 'style': 'margin-left:0' }, [
 						this.btnDnsNormal, this.btnDnsFake
 					])
 				]),
@@ -465,13 +588,36 @@ return view.extend({
 		var running = !!this.st.running;
 		var enabled = !!this.st.enabled;
 
+		/* 启停拆成两个按钮后，用禁用态表达"当前状态"：
+		 * 已经在跑就没必要点启动，已经停了也没必要点停止。
+		 * 没有订阅源时也不让启动 —— mihomo-gen 会拒绝生成空配置，
+		 * 点了只会弹一个错误，不如挡在前面。 */
+		var noSrc = (this.st.sources || []).length == 0;
+		if (this.btnStart) this.btnStart.disabled = running || noSrc;
+		if (this.btnStop) this.btnStop.disabled = !running;
+
+		if (this.nodeHint) {
+			if (noSrc)
+				this.nodeHint.textContent = '还没有订阅源，先添加一个才能启动内核';
+			else if (this.busy)
+				this.nodeHint.textContent = '正在处理，稍等几秒';
+			else
+				this.nodeHint.textContent = '';
+		}
+
 		this.nodeRunning.textContent = '';
 		this.nodeRunning.appendChild(E('span', {
 			'class': 'udx-dot ' + (running ? 'udx-dot-on' : 'udx-dot-off')
 		}));
 		this.nodeRunning.appendChild(E('span', {}, running ? '运行中' : '已停止'));
-		if (!enabled)
-			this.nodeRunning.appendChild(E('span', { 'class': 'udx-proxy-dim' }, ' · 未设为开机自启'));
+		this.nodeRunning.setAttribute('data-state', running ? 'on' : 'off');
+		/* 卡片背景跟着状态走：运行中是青绿渐变，停止是中性灰，一眼看出整块能不能用 */
+		if (this.cardStatus) this.cardStatus.setAttribute('data-state', running ? 'on' : 'off');
+		/* 开关只认 /etc/init.d/mihomo enabled 的真实返回，不在前端自己记状态 */
+		if (this.chkAuto) {
+			this.chkAuto.checked = enabled;
+			if (this.autoTxt) this.autoTxt.textContent = enabled ? '开' : '关';
+		}
 
 		this.nodeNow.textContent = this.st.now || '—';
 		this.nodeVer.textContent = this.st.version || '—';
@@ -483,24 +629,27 @@ return view.extend({
 		this.nodeModeManual.className = 'btn cbi-button udx-proxy-mode' +
 			(now == '手动选择' ? ' cbi-button-action udx-proxy-mode-on' : '');
 
-		/* 订阅卡片：上方是 uci 里的源列表（可增删启停），
-		 * 下方是内核实际拉取到的统计。两层分开，禁用的源在内核里
-		 * 不会出现，但界面上仍能看到它、能重新启用。 */
-		this.nodeSources.textContent = '';
+		/* 订阅源卡片只更新两个摘要数字（源数 / 可用节点数），明细都在
+		 * 「订阅源管理」浮窗里。浮窗开着时顺带刷它 —— 15 秒轮询会自动
+		 * 跟上拉取进度；但用户正在确认删除或填表单时不刷，否则会把他们
+		 * 刚点出来的那一行状态重置掉。 */
 		var srcs = this.st.sources || [];
-		for (var s = 0; s < srcs.length; s++)
-			this.nodeSources.appendChild(this.sourceRow(srcs[s]));
+		var provs = (srcs.length == 0) ? [] : (this.st.providers || []);
 
-		this.nodeProviders.textContent = '';
-		var provs = this.st.providers || [];
-
-		if (provs.length == 0) {
-			this.nodeProviders.appendChild(E('div', { 'class': 'udx-proxy-dim' },
-				running ? '暂无订阅数据（可能还在拉取）' : '内核未运行'));
-		} else {
-			for (var i = 0; i < provs.length; i++)
-				this.nodeProviders.appendChild(this.providerRow(provs[i]));
+		var aliveSum = 0, totalSum = 0;
+		for (var i = 0; i < provs.length; i++) {
+			aliveSum += (+provs[i].alive || 0);
+			totalSum += (+provs[i].total || 0);
 		}
+
+		if (this.sumCount) this.sumCount.textContent = srcs.length;
+		if (this.sumAlive) this.sumAlive.textContent = (srcs.length == 0) ? '—' : aliveSum;
+		if (this.sumAliveK) {
+			if (totalSum > 0) this.sumAliveK.textContent = '可用 / 共 ' + totalSum;
+			else this.sumAliveK.textContent = running ? '可用节点' : '内核未运行';
+		}
+
+		if (this.manageOpen && !this.manageHold) this.renderManage();
 
 		this.renderNodes();
 	},
@@ -510,30 +659,48 @@ return view.extend({
 	 * 让后端算要么得跨请求记住上一次采样（进程重启就丢），要么得自己起定时器，
 	 * 都不如这里简单。第一次采样只记基准，不显示数字（否则第一屏是 0）。 */
 	applyStat: function (s) {
+		/* fmtRate 给的是「1.20 MB/s」，大数字只放数值，单位单独排小号，
+		 * 这样两个数字的基线能对齐，不会因为单位长短左右跳。 */
+		var setRate = function (node, unitNode, bps) {
+			if (!(bps >= 0)) {
+				if (node) node.textContent = '—';
+				if (unitNode) unitNode.textContent = '';
+				return;
+			}
+			var txt = fmtRate(bps);
+			var sp = txt.indexOf(' ');
+			if (node) node.textContent = sp > 0 ? txt.slice(0, sp) : txt;
+			if (unitNode) unitNode.textContent = sp > 0 ? txt.slice(sp + 1) : '';
+		};
+
 		if (!s || !s.ok) {
-			this.nodeLive.textContent = '—';
+			setRate(this.nodeDown, this.nodeDownU, -1);
+			setRate(this.nodeUp, this.nodeUpU, -1);
+			if (this.nodeMeta) this.nodeMeta.textContent = '内核未运行';
 			return;
 		}
 
 		var t = Date.now();
 		var up = +s.up || 0;
 		var down = +s.down || 0;
-		var parts = [];
 
 		if (this.lastStat && this.lastStat.t) {
 			var dt = (t - this.lastStat.t) / 1000;
 			var dd = down - this.lastStat.down;
 			var du = up - this.lastStat.up;
 			/* 计数器重置（内核重启）时差值为负，这一轮不显示，只把基准更新掉 */
-			if (dt >= 1 && dd >= 0 && du >= 0)
-				parts.push('↓' + fmtRate(dd / dt) + '  ↑' + fmtRate(du / dt));
+			if (dt >= 1 && dd >= 0 && du >= 0) {
+				setRate(this.nodeDown, this.nodeDownU, dd / dt);
+				setRate(this.nodeUp, this.nodeUpU, du / dt);
+			}
 		}
 
-		parts.push((s.conns || 0) + ' 连接');
-		if (s.delay > 0) parts.push(s.delay + 'ms');
-		if (s.mem > 0) parts.push(s.mem + ' MB');
-
-		this.nodeLive.textContent = parts.join(' · ');
+		if (this.nodeMeta) {
+			var meta = ['连接 ' + (s.conns || 0)];
+			if (s.delay > 0) meta.push(s.delay + ' ms');
+			if (s.mem > 0) meta.push(s.mem + ' MB');
+			this.nodeMeta.textContent = meta.join(' · ');
+		}
 
 		/* 模式高亮：以内核实际回报的 mode 为准，不是以我们点过的为准 */
 		var m = s.mode || '';
@@ -862,55 +1029,313 @@ return view.extend({
 	},
 
 	/* uci 里的一个订阅源行：名称、URL、启用开关、删除 */
-	sourceRow: function (s) {
+	/* 内核回的 provider 名是 uci 段名（src_xxxxxxxx），直接显示等于给用户看
+	 * 一串随机码。这里按段名回查显示名，查不到才退回段名本身。 */
+	srcTitle: function (sec) {
+		var srcs = (this.st && this.st.sources) || [];
+		for (var i = 0; i < srcs.length; i++)
+			if (srcs[i].sec == sec) return srcs[i].name;
+		return sec;
+	},
+
+	/* ---------- 订阅源管理浮窗 ----------
+	 * 主卡只放摘要，所有"细活"都在这里：每条源的地址、更新间隔、拉到多少节点、
+	 * 可用多少、什么时候更新的，外加启停 / 单源更新 / 删除 / 新增。
+	 *
+	 * 这里刻意**不**再弹第二层 modal（LuCI 的 showModal 是覆盖式的，弹掉就回不来了）：
+	 * 删除走行内二次确认，新增走行内表单，进度写在底部一行提示上。
+	 * 状态刷新（15 秒轮询 / 操作后 refresh）都会重新渲染这个列表。 */
+
+	doManage: function () {
 		var self = this;
 
-		var btnToggle = E('button', {
-			'class': 'btn cbi-button cbi-button-neutral udx-proxy-mini',
-			'click': function () { self.doToggle(s.name, !s.enabled); }
-		}, s.enabled ? '禁用' : '启用');
+		this.manageOpen = true;
+		this.manageHold = false;
 
-		var btnDel = E('button', {
-			'class': 'btn cbi-button cbi-button-remove udx-proxy-mini',
-			'click': function () { self.doDel(s.name); }
-		}, '删除');
+		this.manageHeadN = E('b', { 'class': 'udx-src-head-n' }, '—');
+		this.manageHeadK = E('span', { 'class': 'udx-src-head-k' }, '');
+		this.manageList = E('div', { 'class': 'udx-src-manage' });
+		this.manageForm = E('div', { 'class': 'udx-src-form', 'style': 'display:none' });
+		this.manageMsg = E('div', { 'class': 'udx-src-msg' }, '');
 
-		return E('div', { 'class': 'udx-proxy-src' + (s.enabled ? '' : ' udx-proxy-src-off') }, [
-			E('div', { 'class': 'udx-proxy-src-top' }, [
-				E('span', { 'class': 'udx-proxy-src-name' }, s.name),
-				E('span', { 'class': 'udx-proxy-src-state ' + (s.enabled ? 'udx-lat-good' : 'udx-lat-none') },
-					s.enabled ? '已启用' : '已禁用')
-			]),
-			E('div', { 'class': 'udx-proxy-src-url', 'title': s.url }, s.url),
-			E('div', { 'class': 'udx-proxy-src-actions' }, [ btnToggle, btnDel ])
+		var btnAdd = E('button', {
+			'class': 'btn cbi-button cbi-button-action udx-src-addbtn',
+			'click': function () { self.showAddForm(); }
+		}, '添加订阅源');
+
+		var btnClose = E('button', {
+			'class': 'btn cbi-button',
+			'click': function () {
+				self.manageOpen = false;
+				self.manageHold = false;
+				ui.hideModal();
+			}
+		}, '关闭');
+
+		/* 浮窗内容包一层 .udx-proxy-page：主题里 --px-* 变量和按钮/输入框样式
+		 * 都挂在这个类下，modal 是挂在 body 上的，不包一层就吃不到。 */
+		ui.showModal('订阅源管理', [
+			E('div', { 'class': 'udx-proxy-page udx-src-modal' }, [
+				E('div', { 'class': 'udx-src-head' }, [
+					E('div', { 'class': 'udx-src-head-l' }, [
+						this.manageHeadN,
+						this.manageHeadK
+					]),
+					btnAdd
+				]),
+				this.manageForm,
+				this.manageList,
+				this.manageMsg,
+				E('div', { 'class': 'udx-src-foot' }, [ btnClose ])
+			])
+		]);
+
+		this.renderManage();
+	},
+
+	setMsg: function (t) {
+		if (this.manageMsg) this.manageMsg.textContent = t || '';
+	},
+
+	/* 一条源的明细卡：名称 + 状态徽标 + 地址 + 统计胶囊 + 操作条 */
+	renderManage: function () {
+		if (!this.manageList) return;
+
+		var srcs = (this.st && this.st.sources) || [];
+		var provs = (this.st && this.st.providers) || [];
+		var bySec = {};
+		for (var i = 0; i < provs.length; i++) bySec[provs[i].name] = provs[i];
+
+		/* 顶部摘要：源数 + 可用/总节点，和主卡口径一致 */
+		var alive = 0, total = 0;
+		for (var j = 0; j < provs.length; j++) {
+			alive += (+provs[j].alive || 0);
+			total += (+provs[j].total || 0);
+		}
+		if (this.manageHeadN) this.manageHeadN.textContent = srcs.length;
+		if (this.manageHeadK) {
+			this.manageHeadK.textContent = srcs.length == 0
+				? '个订阅源，还没有添加'
+				: ('个订阅源 · 可用 ' + alive + (total > 0 ? ' / ' + total : '') + ' 节点');
+		}
+
+		this.manageList.textContent = '';
+
+		if (srcs.length == 0) {
+			this.manageList.appendChild(E('div', { 'class': 'udx-proxy-empty' },
+				'还没有订阅源。点右上角「添加订阅源」，粘一个 Clash 格式的 YAML 地址进来 —— ' +
+				'出厂不带预置源，加一个才能启动内核。'));
+			return;
+		}
+
+		for (var k = 0; k < srcs.length; k++)
+			this.manageList.appendChild(this.manageRow(srcs[k], bySec[srcs[k].sec]));
+	},
+
+	/* 统计胶囊：标签小字 + 数值，值可单独上色 */
+	srcChip: function (k, v, cls) {
+		return E('span', { 'class': 'udx-src-chip' + (cls ? ' ' + cls : '') }, [
+			E('i', {}, k),
+			E('b', {}, String(v))
 		]);
 	},
 
-	providerRow: function (p) {
+	manageRow: function (s, p) {
 		var self = this;
 
-		/* 存活率：以"测过的"为分母，不是总数。
-		 * 用总数做分母会让尚未测速的节点看起来像坏了。 */
-		var basis = p.probed > 0 ? p.probed : 0;
-		var rate = basis > 0 ? Math.round(p.alive * 100 / basis) : null;
+		var acts = E('div', { 'class': 'udx-src-item-acts' });
 
-		var btn = E('button', {
+		acts.appendChild(E('button', {
 			'class': 'btn cbi-button cbi-button-neutral udx-proxy-mini',
-			'click': function () { self.doUpdate(p.name); }
-		}, '更新');
+			'click': function () { self.toggleInline(s.sec, !s.enabled, s.name); }
+		}, s.enabled ? '禁用' : '启用'));
 
-		return E('div', { 'class': 'udx-proxy-prov' }, [
-			E('div', { 'class': 'udx-proxy-prov-name' }, p.name),
-			E('div', { 'class': 'udx-proxy-prov-stats' }, [
-				E('span', {}, '节点 ' + p.total),
-				E('span', {}, '已测 ' + p.probed),
-				E('span', { 'class': p.alive > 0 ? 'udx-lat-good' : 'udx-lat-bad' },
-					'可用 ' + p.alive + (rate != null ? '（' + rate + '%）' : '')),
-				E('span', {}, '最快 ' + (p.fastest != null ? p.fastest + 'ms' : '—')),
-				E('span', { 'class': 'udx-proxy-dim' }, '更新于 ' + fmtTime(p.updated))
+		acts.appendChild(E('button', {
+			'class': 'btn cbi-button cbi-button-neutral udx-proxy-mini',
+			'click': function () { self.checkInline(s.sec, s.name); }
+		}, '检测源'));
+
+		acts.appendChild(E('button', {
+			'class': 'btn cbi-button udx-proxy-mini',
+			'click': function () { self.updateInline(s.sec, s.name); }
+		}, '立即更新'));
+
+		acts.appendChild(E('button', {
+			'class': 'btn cbi-button cbi-button-remove udx-proxy-mini',
+			'click': function () { self.confirmDel(acts, s.sec, s.name); }
+		}, '删除'));
+
+		/* 统计来自内核（provider 名 = uci 段名）。禁用 / 还没启动时内核里没有
+		 * 这个 provider，那就别摆一排 0，用一个灰胶囊说明原因。 */
+		var chips = [];
+		if (!p) {
+			chips.push(E('span', { 'class': 'udx-src-chip is-dim' },
+				s.enabled ? '尚未拉取到节点' : '已禁用，不参与拉取'));
+		} else {
+			var basis = p.probed > 0 ? p.probed : 0;
+			var rate = basis > 0 ? Math.round(p.alive * 100 / basis) : null;
+			chips.push(this.srcChip('节点', p.total));
+			chips.push(this.srcChip('可用', p.alive + (rate != null ? ' · ' + rate + '%' : ''),
+				p.alive > 0 ? 'is-ok' : 'is-bad'));
+			chips.push(this.srcChip('最快', p.fastest != null ? p.fastest + ' ms' : '—'));
+			chips.push(this.srcChip('更新', fmtTime(p.updated), 'is-dim'));
+		}
+
+		return E('div', { 'class': 'udx-src-item' + (s.enabled ? '' : ' is-off') }, [
+			E('div', { 'class': 'udx-src-item-hd' }, [
+				E('span', { 'class': 'udx-src-item-name' }, s.name),
+				E('span', { 'class': 'udx-src-tag ' + (s.enabled ? 'is-on' : 'is-off') },
+					s.enabled ? '已启用' : '已禁用'),
+				E('span', { 'class': 'udx-src-item-iv' },
+					s.interval > 0 ? '每 ' + fmtInterval(s.interval) : '仅手动')
 			]),
-			btn
+			E('div', { 'class': 'udx-src-item-url', 'title': s.url }, s.url),
+			E('div', { 'class': 'udx-src-chips' }, chips),
+			acts
 		]);
+	},
+
+	/* 行内二次确认：比再弹一层 modal 稳，操作区和被删对象在同一个视觉块里 */
+	confirmDel: function (acts, sec, label) {
+		var self = this;
+		this.manageHold = true;
+		acts.textContent = '';
+		acts.appendChild(E('span', { 'class': 'udx-src-warn' }, '删除「' + label + '」？'));
+		acts.appendChild(E('button', {
+			'class': 'btn cbi-button cbi-button-remove udx-proxy-mini',
+			'click': function () { self.delInline(sec, label); }
+		}, '确认删除'));
+		acts.appendChild(E('button', {
+			'class': 'btn cbi-button udx-proxy-mini',
+			'click': function () { self.manageHold = false; self.renderManage(); }
+		}, '取消'));
+	},
+
+	/* 三个行内动作共用收尾：清忙碌、恢复自动刷新、稍等再读一次状态
+	 * （uci 写完到内核热加载 / 重新拉取有延迟） */
+	afterInline: function (delay) {
+		var self = this;
+		this.busy = false;
+		this.manageHold = false;
+		this.setMsg('');
+		setTimeout(function () { self.refresh(); }, delay || 3000);
+	},
+
+	delInline: function (sec, label) {
+		var self = this;
+		if (this.busy) return;
+		this.busy = true;
+		this.setMsg('正在删除「' + label + '」并重建配置…');
+
+		delRPC(sec).then(function (r) {
+			if (!r || !r.ok) {
+				self.busy = false;
+				self.manageHold = false;
+				self.setMsg('');
+				ui.addNotification(null, E('p', {},
+					'删除失败：' + ((r && r.error) || '未知错误')), 'error');
+				self.renderManage();
+				return;
+			}
+			/* 乐观移除：等 3 秒后的 status 回来再变，界面会像卡住 */
+			if (self.st && self.st.sources)
+				self.st.sources = self.st.sources.filter(function (x) { return x.sec != sec; });
+			ui.addNotification(null, E('p', {}, '已删除订阅源 ' + label), 'info');
+			self.renderManage();
+			if (self.sumCount) self.sumCount.textContent = (self.st.sources || []).length;
+			self.afterInline(3000);
+		}).catch(function (e) {
+			self.busy = false;
+			self.manageHold = false;
+			self.setMsg('');
+			ui.addNotification(null, E('p', {}, '删除失败：' + e), 'error');
+			self.renderManage();
+		});
+	},
+
+	toggleInline: function (sec, enable, label) {
+		var self = this;
+		if (this.busy) return;
+		this.busy = true;
+		this.setMsg((enable ? '正在启用「' : '正在禁用「') + label + '」并重建配置…');
+
+		toggleRPC(sec, enable ? '1' : '0').then(function (r) {
+			if (!r || !r.ok) {
+				self.busy = false;
+				self.manageHold = false;
+				self.setMsg('');
+				ui.addNotification(null, E('p', {},
+					'操作失败：' + ((r && r.error) || '未知错误')), 'error');
+				self.renderManage();
+				return;
+			}
+			/* 本地先改：开关的反馈必须是即时的，不能等下一次轮询 */
+			var srcs = (self.st && self.st.sources) || [];
+			for (var i = 0; i < srcs.length; i++)
+				if (srcs[i].sec == sec) srcs[i].enabled = !!r.enabled;
+			ui.addNotification(null, E('p', {},
+				(r.enabled ? '已启用 ' : '已禁用 ') + label), 'info');
+			self.renderManage();
+			self.afterInline(4000);
+		}).catch(function (e) {
+			self.busy = false;
+			self.manageHold = false;
+			self.setMsg('');
+			ui.addNotification(null, E('p', {}, '操作失败：' + e), 'error');
+			self.renderManage();
+		});
+	},
+
+	/* 源站自检：不改配置、不重启内核，只让后端把地址拉一遍。
+	 * 结论写在浮窗底部的提示行里 —— 这是诊断信息，不该占一条通知。 */
+	checkInline: function (sec, label) {
+		var self = this;
+		if (this.busy) return;
+		this.busy = true;
+		this.setMsg('正在检查「' + label + '」的订阅地址…');
+
+		checkRPC(sec).then(function (r) {
+			self.busy = false;
+			if (!r) { self.setMsg(''); return; }
+			if (!r.ok) {
+				self.setMsg('「' + label + '」不可用：' + (r.error || '未知原因'));
+				return;
+			}
+			if (r.warn)
+				self.setMsg('「' + label + '」' + r.warn);
+			else if (r.nodes != null)
+				self.setMsg('「' + label + '」可以拉取，约 ' + r.nodes + ' 个节点');
+			else
+				self.setMsg('「' + label + '」可以拉取');
+		}).catch(function (e) {
+			self.busy = false;
+			self.setMsg('检查失败：' + e);
+		});
+	},
+
+	updateInline: function (sec, label) {
+		var self = this;
+		if (this.busy) return;
+		this.busy = true;
+		this.setMsg('正在重新拉取「' + label + '」…');
+
+		updateRPC(sec).then(function (r) {
+			self.busy = false;
+			self.setMsg('');
+			if (!r || !r.ok) {
+				/* 后端的 error 已经是翻译过的中文原因，这里补上是谁失败的 */
+				ui.addNotification(null, E('p', {},
+					'「' + label + '」更新失败：' + ((r && r.error) || '未知错误')), 'error');
+				return;
+			}
+			ui.addNotification(null, E('p', {}, '「' + label + '」已重新拉取'), 'info');
+			self.manageHold = false;
+			setTimeout(function () { self.refresh(); }, 4000);
+		}).catch(function (e) {
+			self.busy = false;
+			self.setMsg('');
+			ui.addNotification(null, E('p', {}, '更新失败：' + e), 'error');
+		});
 	},
 
 	renderNodes: function () {
@@ -1015,18 +1440,28 @@ return view.extend({
 
 	doUpdate: function (name) {
 		var self = this;
+		/* 单源更新走浮窗里的行内提示（见 updateInline）；
+		 * 这里的 name 为空 = 主卡上的「立即更新订阅」，那才用整屏 modal。 */
+		if (name) return this.updateInline(name, this.srcTitle(name));
+
 		this.busy = true;
-		ui.showModal(null, [ E('p', { 'class': 'spinning' },
-			name ? ('正在更新订阅 ' + name) : '正在更新全部订阅') ]);
+		ui.showModal(null, [ E('p', { 'class': 'spinning' }, '正在更新全部订阅') ]);
 
 		updateRPC(name).then(function (r) {
 			ui.hideModal();
 			self.busy = false;
 			if (!r || !r.ok) {
-				ui.addNotification(null, E('p', {}, '更新失败：' + ((r && r.error) || '未知错误')), 'error');
+				/* 失败的源逐个列出来（名字 + 已翻译的原因），
+				 * 别只说「部分失败」让用户自己一个个去试。 */
+				var box = [ E('p', {}, '更新失败：' + ((r && r.error) || '未知错误')) ];
+				var f = (r && r.failed) || [];
+				for (var i = 0; i < f.length; i++)
+					box.push(E('p', { 'class': 'udx-proxy-dim' }, '· ' + f[i]));
+				ui.addNotification(null, box, 'error');
 				return;
 			}
-			ui.addNotification(null, E('p', {}, '订阅已更新'), 'info');
+			ui.addNotification(null, E('p', {},
+				'订阅已更新（' + (r.updated || 0) + ' 个源）'), 'info');
 			/* 拉取要几秒到几十秒，稍等一下再读状态 */
 			setTimeout(function () { self.refresh(); }, 4000);
 		}).catch(function (e) {
@@ -1039,7 +1474,13 @@ return view.extend({
 	doHealth: function (name) {
 		var self = this;
 		this.busy = true;
-		this.nodeHealthHint.textContent = '测速已开始，正在测…';
+		/* 后端只负责「踢一脚」，不等结果 —— provider 健康检查是同步阻塞的，
+		 * 399 个节点在 4G 上要跑三分钟左右（2026-12-03 真机实测 175 秒），
+		 * 而且客户端断开不会取消，内核会在后台跑完并把延迟写回 history。
+		 * 所以这里既不能等（会拿到 HTTP 000），也不能立刻去读（那时还没有
+		 * 结果，看起来就是一片 --）。节点列表本身每 15 秒轮询一次，结果会
+		 * 陆续出现；这里再补一次 60 秒后的主动刷新。 */
+		this.nodeHealthHint.textContent = '测速已在后台开始（免费源节点多，结果会陆续出现）';
 		if (this.healthTimer) { clearTimeout(this.healthTimer); this.healthTimer = null; }
 
 		healthRPC(name).then(function (r) {
@@ -1049,21 +1490,11 @@ return view.extend({
 				ui.addNotification(null, E('p', {}, '测速启动失败：' + ((r && r.error) || '未知错误')), 'error');
 				return;
 			}
-			/* 后端只负责「踢一脚」，不等结果 —— provider 健康检查是同步阻塞的，
-			 * 399 个节点在 4G 上要跑三分钟左右（2026-12-03 真机实测 175 秒），
-			 * 而且客户端断开不会取消，内核会在后台跑完并把结果写回 history。
-			 * 所以这里既不能等（会 HTTP 000），也不能 30 秒就去读（那时还没有
-			 * 结果，看起来就是一片 --）。按后端给的 wait 再留 15 秒余量。 */
-			var wait = (r.wait || 180) + 15;
-			if (r.warning)
-				ui.addNotification(null, E('p', {}, '部分订阅源测速返回异常：' + r.warning), 'warning');
-			self.nodeHealthHint.textContent =
-				'测速中：约 ' + Math.round(wait / 60) + ' 分钟出结果，列表会自动刷新，可继续操作';
 			self.healthTimer = setTimeout(function () {
 				self.healthTimer = null;
 				self.nodeHealthHint.textContent = '';
 				self.refresh();
-			}, wait * 1000);
+			}, 60000);
 		}).catch(function (e) {
 			self.busy = false;
 			self.nodeHealthHint.textContent = '';
@@ -1072,11 +1503,16 @@ return view.extend({
 	},
 
 	/* 添加订阅源弹窗：名称、URL、更新间隔、启用 */
-	doAdd: function () {
+	/* 浮窗里的行内新增表单：展开在列表上方，不和列表抢层级 */
+	showAddForm: function () {
 		var self = this;
+		if (!this.manageForm) return;
+
+		this.manageHold = true;
+		this.manageForm.textContent = '';
 
 		this.inputSrcName = E('input', {
-			'class': 'cbi-input-text', 'placeholder': '字母数字下划线连字符'
+			'class': 'cbi-input-text', 'placeholder': '例如：我的机场（支持中文）'
 		});
 		this.inputSrcUrl = E('input', {
 			'class': 'cbi-input-text', 'placeholder': 'https://...clash.yml'
@@ -1085,123 +1521,94 @@ return view.extend({
 			'class': 'cbi-input-text', 'type': 'number', 'value': '43200'
 		});
 
-		var btnOk = E('button', {
-			'class': 'btn cbi-button cbi-button-action',
-			'click': function () { self.addSubmit(); }
-		}, '添加');
+		this.manageForm.appendChild(E('div', { 'class': 'udx-src-form-h' }, '新增订阅源'));
+		this.manageForm.appendChild(E('div', { 'class': 'udx-src-form-grid' }, [
+			E('label', {}, [ '名称（仅显示用，中文也行）', this.inputSrcName ]),
+			E('label', {}, [ '更新间隔（秒）', this.inputSrcIv ])
+		]));
+		this.manageForm.appendChild(E('label', {}, [ '订阅 URL（Clash 格式 YAML）', this.inputSrcUrl ]));
+		this.manageForm.appendChild(E('div', { 'class': 'udx-src-form-acts' }, [
+			E('button', {
+				'class': 'btn cbi-button cbi-button-action udx-proxy-mini',
+				'click': function () { self.submitAdd(); }
+			}, '保存'),
+			E('button', {
+				'class': 'btn cbi-button udx-proxy-mini',
+				'click': function () { self.hideAddForm(); }
+			}, '取消')
+		]));
 
-		var btnCancel = E('button', {
-			'class': 'btn cbi-button',
-			'click': function () { ui.hideModal(); }
-		}, '取消');
-
-		ui.showModal(null, [
-			E('p', {}, '添加订阅源（Clash 格式 YAML 订阅地址）'),
-			E('div', { 'class': 'udx-form' }, [
-				E('label', {}, ['名称', this.inputSrcName]),
-				E('label', {}, ['订阅 URL', this.inputSrcUrl]),
-				E('label', {}, ['更新间隔（秒）', this.inputSrcIv])
-			]),
-			E('div', { 'class': 'cbi-modal-actions' }, [ btnOk, btnCancel ])
-		]);
+		this.manageForm.style.display = '';
+		this.inputSrcName.focus();
 	},
 
-	addSubmit: function () {
+	hideAddForm: function () {
+		if (this.manageForm) this.manageForm.style.display = 'none';
+		this.manageHold = false;
+		this.setMsg('');
+	},
+
+	submitAdd: function () {
 		var self = this;
 		var name = (this.inputSrcName.value || '').trim();
 		var url = (this.inputSrcUrl.value || '').trim();
 		var iv = (this.inputSrcIv.value || '').trim();
 
-		if (name == '') {
-			ui.addNotification(null, E('p', {}, '名称不能为空'), 'error');
-			return;
-		}
-		if (url == '') {
-			ui.addNotification(null, E('p', {}, '订阅 URL 不能为空'), 'error');
-			return;
-		}
+		if (name == '') { this.setMsg('名称不能为空'); return; }
+		if (url == '') { this.setMsg('订阅 URL 不能为空'); return; }
 
 		this.busy = true;
-		ui.showModal(null, [ E('p', { 'class': 'spinning' }, '正在添加并重建配置') ]);
+		this.setMsg('正在添加「' + name + '」并重建配置…');
 
-		addRPC(name, url, iv, 1).then(function (r) {
-			ui.hideModal();
+		/* 第 4 个参数必须传字符串。后端的 ubus 签名把 enabled 声明成
+		 * String，rpcd 在进入方法之前就做类型校验，传数字 1 会被直接
+		 * 打回 UBUS_STATUS_INVALID_ARGUMENT（前端看到的就是
+		 * "ubus code 2: 无效参数"），方法体里的业务校验根本不会执行。 */
+		addRPC(name, url, iv, '1').then(function (r) {
 			self.busy = false;
 			if (!r || !r.ok) {
-				ui.addNotification(null, E('p', {}, '添加失败：' + ((r && r.error) || '未知错误')), 'error');
+				self.setMsg('添加失败：' + ((r && r.error) || '未知错误'));
 				return;
 			}
-			ui.addNotification(null, E('p', {}, '已添加订阅源 ' + name), 'info');
-			/* 重建 + 热加载要几秒，等一下再读状态 */
-			setTimeout(function () { self.refresh(); }, 5000);
-		}).catch(function (e) {
-			ui.hideModal();
-			self.busy = false;
-			ui.addNotification(null, E('p', {}, '添加失败：' + e), 'error');
-		});
-	},
 
-	doDel: function (name) {
-		var self = this;
-
-		ui.showModal(null, [
-			E('p', {}, '确定删除订阅源 ' + name + ' ？'),
-			E('div', { 'class': 'cbi-modal-actions' }, [
-				E('button', {
-					'class': 'btn cbi-button cbi-button-remove',
-					'click': function () { self.delSubmit(name); }
-				}, '删除'),
-				E('button', {
-					'class': 'btn cbi-button',
-					'click': function () { ui.hideModal(); }
-				}, '取消')
-			])
-		]);
-	},
-
-	delSubmit: function (name) {
-		var self = this;
-		this.busy = true;
-		ui.showModal(null, [ E('p', { 'class': 'spinning' }, '正在删除并重建配置') ]);
-
-		delRPC(name).then(function (r) {
-			ui.hideModal();
-			self.busy = false;
-			if (!r || !r.ok) {
-				ui.addNotification(null, E('p', {}, '删除失败：' + ((r && r.error) || '未知错误')), 'error');
-				return;
+			/* 乐观插入，浮窗里立刻能看到这一条（节点数等内核拉完才有） */
+			if (self.st && self.st.sources && r.sec) {
+				self.st.sources.push({
+					sec: r.sec, name: name, url: url,
+					interval: (+iv || 43200), enabled: true
+				});
 			}
-			ui.addNotification(null, E('p', {}, '已删除订阅源 ' + name), 'info');
-			setTimeout(function () { self.refresh(); }, 5000);
-		}).catch(function (e) {
-			ui.hideModal();
-			self.busy = false;
-			ui.addNotification(null, E('p', {}, '删除失败：' + e), 'error');
-		});
-	},
+			if (self.sumCount) self.sumCount.textContent = ((self.st && self.st.sources) || []).length;
 
-	doToggle: function (name, enable) {
-		var self = this;
-		this.busy = true;
-		ui.showModal(null, [ E('p', { 'class': 'spinning' },
-			(enable ? '正在启用 ' : '正在禁用 ') + name) ]);
-
-		toggleRPC(name, enable ? 1 : 0).then(function (r) {
-			ui.hideModal();
-			self.busy = false;
-			if (!r || !r.ok) {
-				ui.addNotification(null, E('p', {}, '操作失败：' + ((r && r.error) || '未知错误')), 'error');
-				return;
-			}
+			self.hideAddForm();
+			self.renderManage();
 			ui.addNotification(null, E('p', {},
-				(r.enabled ? '已启用 ' : '已禁用 ') + name), 'info');
-			setTimeout(function () { self.refresh(); }, 5000);
+				r.running === false
+					? ('已添加订阅源 ' + name + '，配置已保存；点「启动」后才会生效')
+					: ('已添加订阅源 ' + name +
+						(r.nodes != null ? '（约 ' + r.nodes + ' 个节点）' : '') +
+						'，内核正在拉取节点')), 'info');
+			/* 拉不回来 / 是 v2ray 格式这类"能加但可能不好使"的情况，
+			 * 单独来一条提醒，别混在成功提示里被忽略 */
+			if (r.warn)
+				ui.addNotification(null, E('p', {}, '注意：' + r.warn), 'warning');
+
+			/* 拉取要几秒到几十秒，稍等一下再读状态；内核没启动就不测速 */
+			setTimeout(function () {
+				self.refresh();
+				if (r.running === false) return;
+				self.doHealth('');
+			}, 5000);
 		}).catch(function (e) {
-			ui.hideModal();
 			self.busy = false;
-			ui.addNotification(null, E('p', {}, '操作失败：' + e), 'error');
+			self.setMsg('添加失败：' + e);
 		});
 	},
+
+	/* 注意：动作用段名（sec，ASCII，= 内核的 provider 名），
+	 * 提示文案用显示名（name，可能是中文）。混用就会「看着是这个、动的是那个」。
+	 * 删除 / 启停 / 单源更新都在浮窗里行内完成（delInline / toggleInline /
+	 * updateInline），不再各自弹一层 modal。 */
 
 	doService: function (action) {
 		var self = this;
@@ -1216,12 +1623,45 @@ return view.extend({
 				ui.addNotification(null, E('p', {}, '操作失败：' + ((r && r.error) || '未知错误')), 'error');
 				return;
 			}
-			/* 内核启动要几秒，等一会儿再读 */
-			setTimeout(function () { self.refresh(); }, 3000);
+			/* 手工开/停同时决定"下次开机要不要自己起来"：
+			 * 开过就记住，停过就不再自启。这两步分开做，自启设置失败不影响已经起来的进程，
+			 * 只是下次开机少一次自动启动 —— 所以失败时只提示，不回滚。
+			 * 「重启内核」不改自启，它只是让配置生效。 */
+			var autoAct = (action == 'start') ? 'enable' : (action == 'stop' ? 'disable' : null);
+			var after = function () {
+				/* 内核启动要几秒，等一会儿再读 */
+				setTimeout(function () { self.refresh(); }, 3000);
+			};
+			if (!autoAct)
+				return after();
+			serviceRPC(autoAct).then(after).catch(after);
 		}).catch(function (e) {
 			ui.hideModal();
 			self.busy = false;
 			ui.addNotification(null, E('p', {}, '操作失败：' + e), 'error');
+		});
+	},
+
+	/* 单独切「开机自启」，不动当前运行状态 */
+	doToggleAuto: function (on) {
+		var self = this;
+		if (this.busy) return;
+		this.busy = true;
+		serviceRPC(on ? 'enable' : 'disable').then(function (r) {
+			self.busy = false;
+			if (!r || !r.ok) {
+				ui.addNotification(null, E('p', {}, '设置失败：' + ((r && r.error) || '未知错误')), 'error');
+			}
+			else {
+				ui.addNotification(null, E('p', {}, on
+					? '已开启开机自启，下次重启会自动启动'
+					: '已关闭开机自启，下次重启不会自动启动'), 'info');
+			}
+			self.refresh();
+		}).catch(function (e) {
+			self.busy = false;
+			ui.addNotification(null, E('p', {}, '设置失败：' + e), 'error');
+			self.refresh();
 		});
 	},
 
