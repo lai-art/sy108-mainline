@@ -52,13 +52,23 @@
 	let statusRPC = null;
 	const carrierCache = {};		/* 设备名 → { at, on } */
 
+	/* 取页面当前语言的译文。_() 在没有译文时原样返回 msgid —— 那正是英文界面
+	 * 该显示的字，不能拿中文兜底（否则英文页面里会冒出「已连接」）。 */
 	function tr(msgid, fallback) {
-		let t = (typeof window._ === 'function') ? window._(msgid) : msgid;
-		return (t && t !== msgid) ? t : fallback;
+		if (typeof window._ === 'function') {
+			let t = window._(msgid);
+			if (t) return t;
+		}
+		return fallback;
 	}
+	/* 这些串会被拿去和页面上的文本比对，而页面的语言由浏览器 Accept-Language 决定
+	 * （同一台设备可能中文也可能英文）。只认翻译后的值会在另一种语言下全部失效，
+	 * 所以两种写法都收。 */
+	const PRESENT = [ 'Present', '已连接' ];
+	const ABSENT = [ 'Absent', '未连接' ];
+	const ALIAS_LABEL = [ 'Alias Interface', '别名接口' ];
+
 	function presentText() { return tr('Present', '已连接'); }
-	function absentText() { return tr('Absent', '未连接'); }
-	function aliasDesc() { return tr('Alias Interface', '别名接口'); }
 
 	function norm(s) {
 		return String(s == null ? '' : s).replace(/[\s:：]+$/, '').trim();
@@ -107,24 +117,28 @@
 		return realDevice(uciRef, name);
 	}
 
-	/* ① 协议格："别名接口 (DHCPv6 客户端)" → "DHCPv6 客户端" */
+	/* ① 协议格："别名接口 (DHCPv6 客户端)" → "DHCPv6 客户端"
+	 * 识别方式不依赖翻译：只要前缀正好是「别名接口 / Alias Interface」且整体
+	 * 形如 "xxx (协议)"，就剥掉外壳，保留括号里的协议名。 */
 	function fixProtocol(row) {
 		let sp = findSpan(row, 'protocol');
 		if (!sp) return;
 		let v = valueOf(sp);
-		let pre = aliasDesc() + ' (';
-		if (v.indexOf(pre) !== 0 || v.slice(-1) !== ')') return;
-		setValue(sp, v.slice(pre.length, -1));
+		if (v.slice(-1) !== ')') return;
+		let open = v.lastIndexOf(' (');
+		if (open <= 0) return;
+		if (ALIAS_LABEL.indexOf(v.slice(0, open)) < 0) return;
+		setValue(sp, v.slice(open + 2, -1));
 	}
 
 	/* ② 链路状态：只读缓存；没缓存时不猜，交给 refreshCarriers 补齐 */
 	function fixCarrier(row, dev) {
 		let sp = findSpan(row, 'carrier');
-		if (!sp || valueOf(sp) !== absentText()) return;
+		if (!sp || ABSENT.indexOf(valueOf(sp)) < 0) return;
 
 		let hit = carrierCache[dev];
 		if (!hit) return false;
-		if (hit.on) setValue(sp, presentText());
+		if (hit.on && PRESENT.indexOf(valueOf(sp)) < 0) setValue(sp, presentText());
 		return true;
 	}
 
@@ -192,18 +206,37 @@
 		});
 	}
 
+	/* 观察整个 body，不能挂在 #view 上：
+	 * LuCI 换页/首屏渲染时会把 #view 换成新节点（commit / stage），
+	 * 挂在上面的 observer 会跟着旧节点一起失效，之后页面再怎么重写都收不到通知。
+	 * body 不会被替换，subtree 能覆盖到之后插入的整页内容。 */
+	let pending = false;
+	function schedule() {
+		if (pending) return;
+		pending = true;
+		/* 微任务里跑，仍然早于下一次绘制，不会出现"先原文后修正"的闪烁 */
+		Promise.resolve().then(function () { pending = false; apply(); });
+	}
+
 	function watch() {
 		if (observer || !document.body) return;
-		let root = document.getElementById('view') || document.body;
-		observer = new MutationObserver(function () { apply(); });
-		observer.observe(root, { childList: true, subtree: true, characterData: true });
+		observer = new MutationObserver(schedule);
+		observer.observe(document.body, { childList: true, subtree: true, characterData: true });
 	}
 
 	function onVisible() {
 		if (!document.hidden) apply();
 	}
 
+	let tries = 0;
 	function mount() {
+		/* 补丁脚本是 defer，比 luci.js 的模块化加载更早跑完，这时 window.L 可能
+		 * 还没就绪；直接 L.require 会抛 TypeError，整个 mount 就废了。 */
+		if (!window.L || !window.L.require) {
+			if (tries++ < 40) setTimeout(mount, 250);
+			return;
+		}
+
 		watch();
 		document.addEventListener('visibilitychange', onVisible);
 
@@ -232,6 +265,7 @@
 	}
 
 	function unmount() {
+		tries = 0;
 		if (observer) observer.disconnect();
 		observer = null;
 		if (refreshTimer) clearInterval(refreshTimer);
