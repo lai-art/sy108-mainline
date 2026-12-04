@@ -167,3 +167,46 @@ iperf3 -c <device-ip> -J -u -b 800M -t 5
 - 2.0 线当时只测了 SSH 加密通道（约 94.5 Mbps），没有 iperf3 裸测基线，不与上面的 Gbps 数字直接比较。
 - 未测 USB Host 模式、`usb3_lpm_capable` 属性交互、UDP 极限带宽与长时间（>30s）稳定性。
 - 设备侧 `dmesg` 无 LTSSM 日志、`/sys/fs/pstore` 不存在、串口未接，因此没有链路训练过程记录；结论基于 `link_state`/`GDBGLTSSM` 寄存器快照、DTS 源码与修复前后对照。
+
+## 9. 现场排查：先看协商速率，再看 LTSSM
+
+补充自 2026-12-04 的一次现场排查（NCM 管理口偶发掉线、主机侧出现「设备描述符请求失败」）。
+
+### 9.1 `bcdUSB` 是结果，不是开关
+
+`packages/udx-usb/files/usr/lib/udx-usb/gadget.sh` 里写的是 `bcdUSB = 0x0200`，但设备上读回来的值会随实际协商速率变化：
+
+| 实际链路 | `current_speed` | 读回 `bcdUSB` |
+|---|---|---|
+| USB 2.0 | `high-speed` | `0x0210` |
+| USB 3.x | `super-speed` | `0x0320` |
+
+同一固件、同一份脚本、不换固件只换线，两者就会互相切换。**不要用 `bcdUSB` 判断能力，也不要试图改它来强制 3.0** —— 它由内核按链路速率回填；真正决定能不能进 SS 的是链路训练（线材、端口、接触）。
+
+### 9.2 一根短线就决定了 SS
+
+同一台设备、同一根 3.0 口：长线只能协商到 `high-speed`，换上短线立刻 `super-speed`，主机网卡显示 3.8 Gbps，60 秒采样 `state/speed/carrier` 无抖动、ping 30/30。
+
+推论：现场报「偶发掉线 + 主机感叹号」时，先排除线材。SS 对线材质量比 HS 敏感，而本板的 USB PHY 没有 TX swing / de-emphasis 调参（§3 第 5 条），没有余量去补偿劣质线。
+
+### 9.3 要观察 LTSSM，需要打开 `CONFIG_USB_DWC3_DEBUG`
+
+`config-7.3` 默认没有打开它，所以设备上没有 `/sys/kernel/debug/<udc>/` 这一层，也就读不到 `link_state`（`devmem` 也没装，`GDBGLTSSM` 读不了）。
+
+已改为：
+
+```
+CONFIG_USB_DWC3_DEBUG=y
+```
+
+打开后可用：
+
+```sh
+# U1/U2 是否真的被 quirk 挡住：SS 空闲时应停在 U0，而不是 U1/U2
+cat /sys/kernel/debug/29100000.usb/link_state
+
+# 需要看寄存器时
+cat /sys/kernel/debug/29100000.usb/regdump | grep -i gdbgltssm
+```
+
+判据与 §7 一致：空闲时反复出现 `U1`/`U2` 说明 `dis-u1-entry-quirk` / `dis-u2-entry-quirk` 没生效（回到 §4 检查 DTS）；停在 `U0` 才算正常。
