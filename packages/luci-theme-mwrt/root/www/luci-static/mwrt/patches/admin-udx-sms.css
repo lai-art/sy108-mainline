@@ -1,0 +1,370 @@
+/* 短信页：按「卡片 + 下划线 tab + 工具栏 + 表格」重排
+ *
+ * 这页是 LuCI 原生 CBI 渲染的：ul.cbi-tabmenu 做 tab，每个 data-tab 面板里
+ * 是若干 div.cbi-value —— 列表那个 cbi-value 里放 table，其余每个按钮各自
+ * 占一条 cbi-value（label 在左、按钮在右），于是三个按钮竖着堆在页面中间。
+ * 这里只用 CSS 重排：不动 JS、不动 CBI 结构。
+ *
+ * 作用域用 :has(table) 区分「列表面板」和「表单面板（发送短信/设置）」，
+ * 表单面板保持原有的 label + input 流式布局。
+ */
+
+:root:not(#mwrt-nope) {
+	--sm-ink: var(--t1, #1f2937);
+	--sm-ink2: var(--t2, #64748b);
+	--sm-line: color-mix(in srgb, var(--t2, #64748b) 14%, transparent);
+	--sm-soft: color-mix(in srgb, var(--t2, #64748b) 5%, transparent);
+	--sm-card: var(--background-color-high, #fff);
+	--sm-acc: #2f6bff;
+	--sm-acc-soft: color-mix(in srgb, #2f6bff 9%, transparent);
+}
+
+html[data-darkmode="true"] {
+	--sm-ink: #e7ecf3;
+	--sm-ink2: #9aa6b8;
+	--sm-line: rgba(255, 255, 255, .1);
+	--sm-soft: rgba(255, 255, 255, .04);
+	--sm-card: #1b202a;
+	--sm-acc: #7aa2ff;
+	--sm-acc-soft: color-mix(in srgb, #7aa2ff 14%, transparent);
+}
+
+/* ---------- 页头 ---------- */
+#maincontent .cbi-map > h2 {
+	font-size: 20px;
+	font-weight: 650;
+	letter-spacing: .01em;
+	color: var(--sm-ink);
+	margin: 0 0 14px;
+}
+
+/* ---------- 整块卡片 ---------- */
+#maincontent .cbi-section:has(.cbi-tabmenu) {
+	background: var(--sm-card);
+	border: 1px solid var(--sm-line);
+	border-radius: 14px;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+	overflow: hidden;
+	padding: 0;
+}
+
+/* ---------- tab：文字 + 下划线 ---------- */
+#maincontent .cbi-tabmenu {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 26px !important;
+	margin: 0;
+	padding: 6px 20px 0;
+	border-bottom: 1px solid var(--sm-line);
+	background: transparent;
+}
+
+#maincontent .cbi-tabmenu > li {
+	border: 0;
+	background: none;
+	box-shadow: none;
+	border-radius: 0;
+	margin: 0;
+	padding: 11px 0 12px;
+	font-size: 14px;
+	font-weight: 500;
+	color: var(--sm-ink2);
+	cursor: pointer;
+	margin: 0 !important;
+	line-height: 1.6;
+}
+
+#maincontent .cbi-tabmenu > li:hover {
+	color: var(--sm-ink);
+	background: none;
+}
+
+#maincontent .cbi-tabmenu > li.cbi-tab {
+	color: var(--sm-acc);
+	font-weight: 650;
+	box-shadow: inset 0 -2px 0 var(--sm-acc);
+}
+
+#maincontent .cbi-section-node-tabbed {
+	padding: 0;
+}
+
+/* tab 的圆角"药丸"实际画在 li > a 上，不是 li；只改 li 会留一个黑胶囊 */
+#maincontent .cbi-tabmenu > li > a {
+	background: none !important;
+	border-radius: 0 !important;
+	padding: 0 !important;
+	margin: 0;
+	color: inherit;
+	font: inherit;
+	display: inline-block;
+	line-height: inherit;
+}
+
+#maincontent .cbi-tabmenu > li.cbi-tab > a {
+	color: var(--sm-acc);
+}
+
+#maincontent .cbi-tabmenu > li:hover > a {
+	background: none !important;
+	color: var(--sm-ink);
+}
+
+#maincontent .cbi-tabmenu > li.cbi-tab:hover > a {
+	color: var(--sm-acc);
+}
+
+
+/* ---------- 列表面板：表格主区 + 按钮做成右上工具栏 ---------- */
+#maincontent div[data-tab][data-tab-active="true"]:has(table) {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	align-items: center;
+	gap: 8px;
+	padding: 16px 20px 18px;
+}
+
+/* 表格独占一行 */
+#maincontent div[data-tab][data-tab-active="true"]:has(table) > .cbi-value:has(table) {
+	order: -1;
+	flex: 1 0 100%;
+	width: 100%;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+/* 按钮行：去掉 label，横排靠右，落在表格上方 */
+#maincontent div[data-tab][data-tab-active="true"]:has(table) > .cbi-value:has(button) {
+	order: -2;
+	flex: 0 0 auto;
+	width: auto;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	display: inline-flex;
+}
+
+#maincontent div[data-tab][data-tab-active="true"]:has(table) > .cbi-value:has(button) > label {
+	display: none;
+}
+
+#maincontent div[data-tab][data-tab-active="true"]:has(table) > .cbi-value:has(button) > .cbi-value-field {
+	margin: 0;
+}
+
+/* 工具栏整体贴右：第一个按钮行往前推 */
+#maincontent div[data-tab][data-tab-active="true"]:has(table) > .cbi-value:has(button):nth-child(2) {
+	margin-left: auto;
+}
+
+/* ---------- 表格 ---------- */
+#maincontent div[data-tab] table.table {
+	width: 100%;
+	border-collapse: separate;
+	border-spacing: 0;
+	border: 1px solid var(--sm-line);
+	border-radius: 10px;
+	overflow: hidden;
+}
+
+#maincontent:not(#mwrt-nope) div[data-tab] table.table thead tr.table-titles th.th {
+	background: color-mix(in srgb, var(--t2, #64748b) 7%, transparent);
+	border: 0;
+	border-bottom: 1px solid var(--sm-line);
+	padding: 10px 12px;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--sm-ink2);
+	text-align: left;
+	white-space: nowrap;
+}
+
+#maincontent:not(#mwrt-nope) div[data-tab] table.table tbody tr.tr td.td {
+	padding: 11px 12px;
+	border: 0;
+	border-bottom: 1px solid var(--sm-line);
+	font-size: 13px;
+	line-height: 1.5;
+	color: var(--sm-ink);
+	vertical-align: top;
+}
+
+#maincontent div[data-tab] table.table tbody tr.tr:last-child td.td {
+	border-bottom: 0;
+}
+
+#maincontent:not(#mwrt-nope) div[data-tab] table.table tbody tr.tr:hover td.td {
+	background: var(--sm-acc-soft);
+}
+
+/* 号码、时间列不换行；内容列限宽省略 */
+#maincontent div[data-tab] table.table td.td:nth-child(2),
+#maincontent div[data-tab] table.table td.td:nth-child(3) {
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+
+#maincontent div[data-tab] table.table td.td:nth-child(4) {
+	max-width: 560px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* 未读状态做成小胶囊 */
+#maincontent div[data-tab] table.table td.td:last-child {
+	white-space: nowrap;
+	font-size: 12px;
+	color: var(--sm-ink2);
+}
+
+/* ---------- 空状态 ---------- */
+#maincontent .udx-empty {
+	padding: 44px 12px;
+	text-align: center;
+	font-size: 13px;
+	color: var(--sm-ink2);
+	background: var(--sm-soft);
+	border: 1px dashed var(--sm-line);
+	border-radius: 10px;
+}
+
+/* ---------- 按钮 ---------- */
+#maincontent div[data-tab] .cbi-button {
+	border-radius: 8px;
+	font-size: 13px;
+	padding: 6px 14px;
+	line-height: 1.5;
+	min-width: 0;
+}
+
+#maincontent div[data-tab] .cbi-button-action {
+	background: var(--sm-acc-soft);
+	border: 1px solid color-mix(in srgb, var(--sm-acc) 40%, transparent);
+	color: var(--sm-acc);
+}
+
+#maincontent div[data-tab] .cbi-button-action:hover {
+	background: color-mix(in srgb, var(--sm-acc) 16%, transparent);
+}
+
+/* ---------- 表单面板（发送短信 / 设置）保持标签在上 ---------- */
+#maincontent div[data-tab][data-tab-active="true"]:not(:has(table)) {
+	padding: 18px 20px 22px;
+}
+
+#maincontent div[data-tab][data-tab-active="true"]:not(:has(table)) > .cbi-value {
+	display: block;
+	margin: 0 0 14px;
+	padding: 0;
+	border: 0;
+}
+
+#maincontent div[data-tab][data-tab-active="true"]:not(:has(table)) > .cbi-value > label.cbi-value-title {
+	display: block;
+	float: none;
+	width: auto;
+	font-size: 12px;
+	color: var(--sm-ink2);
+	margin: 0 0 6px;
+	text-align: left;
+}
+
+#maincontent div[data-tab][data-tab-active="true"]:not(:has(table)) > .cbi-value > .cbi-value-field {
+	margin: 0;
+}
+
+#maincontent div[data-tab][data-tab-active="true"]:not(:has(table)) input[type=text],
+#maincontent div[data-tab][data-tab-active="true"]:not(:has(table)) textarea {
+	width: 100%;
+	box-sizing: border-box;
+	border-radius: 8px;
+	border: 1px solid var(--sm-line);
+	background: var(--sm-card);
+	color: var(--sm-ink);
+	padding: 8px 10px;
+	font-size: 13px;
+}
+
+#maincontent div[data-tab][data-tab-active="true"]:not(:has(table)) textarea {
+	min-height: 110px;
+	line-height: 1.6;
+}
+
+/* ---------- 窄屏：表格横向滚动，不做堆叠 ---------- */
+@media not (min-width: 48rem) {
+	#maincontent div[data-tab][data-tab-active="true"]:has(table) {
+		padding: 12px;
+	}
+
+	#maincontent div[data-tab] table.table {
+		display: block;
+		overflow-x: auto;
+		white-space: nowrap;
+	}
+}
+
+/* ---------- tab 最终覆盖 ----------
+ * 主题给 li > a 画了一个深色胶囊，而且带 !important + :not(#mwrt-nope) 提权，
+ * 上面那些普通规则压不住。这里照抄它的提权手法，放在文件最后，同权重下后来居上。
+ * 下划线改用 li 的 border-bottom（不用 box-shadow，避免被主题的 shadow 规则盖掉）。
+ */
+#maincontent:not(#mwrt-nope) .cbi-tabmenu > li {
+	border: 0;
+	border-bottom: 0;
+	background: none !important;
+	box-shadow: none !important;
+	margin: 0 !important;
+}
+
+#maincontent:not(#mwrt-nope) .cbi-tabmenu > li > a {
+	background: transparent !important;
+	box-shadow: none !important;
+	border-radius: 0 !important;
+	padding: 0 !important;
+	border: 0 !important;
+	color: var(--sm-ink2) !important;
+	font-size: 14px;
+	font-weight: 500;
+	display: inline-block;
+}
+
+/* 下划线画在 a 上：li 的 border 会被别处的 border-style:none 吃掉 */
+#maincontent:not(#mwrt-nope) .cbi-tabmenu > li.cbi-tab > a {
+	border-bottom: 2px solid var(--sm-acc) !important;
+	padding-bottom: 8px !important;
+}
+
+#maincontent:not(#mwrt-nope) .cbi-tabmenu > li.cbi-tab > a {
+	color: var(--sm-acc) !important;
+	font-weight: 650;
+}
+
+#maincontent:not(#mwrt-nope) .cbi-tabmenu > li:hover > a {
+	color: var(--sm-ink) !important;
+}
+
+/* ---------- 表单页的按钮：原来是三条「标签+按钮」竖排，改成一行 ---------- */
+#maincontent:not(#mwrt-nope) div[data-tab][data-tab-active="true"]:not(:has(table)) > .cbi-value:has(button) {
+	display: inline-flex;
+	width: auto;
+	margin: 0 10px 6px 0;
+	padding: 0;
+	border: 0;
+	vertical-align: middle;
+}
+
+#maincontent:not(#mwrt-nope) div[data-tab][data-tab-active="true"]:not(:has(table)) > .cbi-value:has(button) > label {
+	display: none;
+}
+
+#maincontent:not(#mwrt-nope) div[data-tab][data-tab-active="true"]:not(:has(table)) > .cbi-value:has(button) > .cbi-value-field {
+	margin: 0;
+}
+
+/* 列表页工具栏与表格之间收一点空隙 */
+#maincontent:not(#mwrt-nope) div[data-tab][data-tab-active="true"]:has(table) {
+	padding-top: 12px !important;
+}
