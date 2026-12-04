@@ -1458,7 +1458,7 @@ function _probe_kv(path) {
 	return o;
 }
 
-function _probe_one(dir, id) {
+function _probe_one(dir, id, via) {
 	let raw = _probe_kv(dir + '/' + id);
 	if (raw.rc == null) return null;
 	/* curl -w 给的是秒（0.030123），前端要毫秒。
@@ -1476,6 +1476,15 @@ function _probe_one(dir, id) {
 	 * 4xx 也算可达 —— google/youtube 对没有完整浏览器指纹的请求回 403/429 是常态，
 	 * 那是"能连上但被挡"，跟"连不上"是两种故障，UI 要能分开说。 */
 	let ok = (rc == 0 && code >= 100 && code < 500);
+
+	/* 延迟取哪一段，取决于这一路是怎么走的：
+	 *   直连 —— tcp 就是到站点的 TCP 握手，可以当 RTT 用；
+	 *   本地代理（-x 127.0.0.1:7890）—— tcp 只是到回环上 mihomo 的握手，
+	 *   实测 0.3~0.9ms。拿它当延迟，墙外三站会显示「1ms」，比国内站还快，
+	 *   而同一行的「首包」是 950ms，自相矛盾（2026-12-04 用户实拍）。
+	 *   代理链路上真实能被感知的到达时间是首包，所以这里改用它。 */
+	let rtt = !ok ? 0 : ((via == 'proxy') ? ms(raw.ttfb) : ms(raw.tcp));
+
 	return {
 		ok: ok,
 		rc: rc,
@@ -1485,7 +1494,7 @@ function _probe_one(dir, id) {
 		tls: ms(raw.tls),
 		ttfb: ms(raw.ttfb),
 		total: ms(raw.total),
-		rtt: ok ? ms(raw.tcp) : 0
+		rtt: rtt
 	};
 }
 
@@ -1616,7 +1625,7 @@ function egress_probe() {
 	 * 所以这里用代理结果覆盖直连结果，并用 via 标记走的哪条路，前端可据此说明。 */
 	let proxied = { yt: 'ytp', gg: 'ggp', cf: 'cfxp' };
 	for (let id in proxied) {
-		let p = _probe_one(EG_DIR, proxied[id]);
+		let p = _probe_one(EG_DIR, proxied[id], 'proxy');
 		if (p != null) {
 			p.via = 'proxy';
 			out.targets[id] = p;

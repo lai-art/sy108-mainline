@@ -5592,37 +5592,53 @@ function rowsInit(){
 function row(r,t){
  var el=$('egr-'+t[0]);if(!el)return;
  var st='wait',ms='--',sub='检测中',w=0,v;
+ var viaProxy=!!(r&&r.via==='proxy');
  if(r){
   if(r.ok){
-   v=r.rtt||r.ttfb||r.total||0;
-   st=v<80?'ok':(v<200?'mid':'bad');
-   ms=v+' ms';
-   w=Math.max(6,Math.min(100,v/2));   /* 200ms 以上条就满了, 再长没有区分度 */
-   /* 行里只放"首包", 完整分段(DNS/TCP/TLS)进 title —— 122px 的列放不下三段,
-      硬塞会被 ellipsis 切掉一半, 看起来像数据坏了。 */
-   sub='首包 '+r.ttfb+'ms';
+   if(viaProxy){
+    /* 走本地代理时后端给的是"首包"（tcp 那一段只是连 127.0.0.1:7890，
+       0.x ms，当延迟会显示成比国内还快）。代理链路的量级本来就是几百 ms
+       到秒级，阈值和进度条刻度都要另给一套，否则全是满格红条。 */
+    v=r.ttfb||r.total||0;
+    st=v<1200?'ok':(v<2500?'mid':'bad');
+    ms=v+' ms';
+    w=Math.max(6,Math.min(100,v/30));   /* 3s 满格 */
+    sub='经代理 · 合计 '+((r.total>=1000)?(r.total/1000).toFixed(1)+'s':r.total+'ms');
+   }else{
+    v=r.rtt||r.ttfb||r.total||0;
+    st=v<80?'ok':(v<200?'mid':'bad');
+    ms=v+' ms';
+    w=Math.max(6,Math.min(100,v/2));   /* 200ms 以上条就满了, 再长没有区分度 */
+    /* 行里只放"首包", 完整分段(DNS/TCP/TLS)进 title —— 122px 的列放不下三段,
+       硬塞会被 ellipsis 切掉一半, 看起来像数据坏了。 */
+    sub='首包 '+r.ttfb+'ms';
+   }
   }else{
    st='bad';ms='失败';sub=RC[r.rc]||('错误码 '+r.rc);
   }
  }
  el.setAttribute('data-st',st);
- el.title=r?('DNS '+r.dns+'ms · TCP '+r.tcp+'ms · TLS '+r.tls+'ms · 首包 '+r.ttfb+'ms · 合计 '+r.total+'ms'+(r.code?' · HTTP '+r.code:'')):'';
+ el.title=!r?'':(viaProxy
+  ?('经本地代理 · 首包 '+r.ttfb+'ms · 合计 '+r.total+'ms'+(r.code?' · HTTP '+r.code:''))
+  :('DNS '+r.dns+'ms · TCP '+r.tcp+'ms · TLS '+r.tls+'ms · 首包 '+r.ttfb+'ms · 合计 '+r.total+'ms'+(r.code?' · HTTP '+r.code:'')));
  var bar=el.querySelector('.eg-bar i');if(bar)bar.style.width=w+'%';
  tx(el.querySelector('.eg-m b'),ms);
  tx(el.querySelector('.eg-m small'),sub);
 }
 function sum(running){
- var ok=0,n=0,tot=0,none=0,i,r,chip=$('eg-chip');
+ var ok=0,n=0,tot=0,cnt=0,none=0,i,r,chip=$('eg-chip');
  for(i=0;i<TARGETS.length;i++){
   r=res[TARGETS[i][0]];
   if(r){
    n++;
-   if(r.ok){ok++;tot+=(r.rtt||r.ttfb||r.total||0);}
+   /* 平均只算直连的几条：代理那条是"首包"，和国内 RTT 不是一个量纲，
+      混进去会把平均值拉到几百 ms，看着像整机变慢了。 */
+   if(r.ok){ok++;if(r.via!=='proxy'){tot+=(r.rtt||r.ttfb||r.total||0);cnt++;}}
    /* rc=-100 是"后端没回包"的自造码, 见 run() 的失败分支 */
    if(r.rc===-100)none++;
   }
  }
- tx($('eg-sum'),(running&&!n)?'检测中…':('可达 '+ok+'/'+TARGETS.length+(ok?' · 平均 '+Math.round(tot/ok)+' ms':'')));
+ tx($('eg-sum'),(running&&!n)?'检测中…':('可达 '+ok+'/'+TARGETS.length+(cnt?' · 平均 '+Math.round(tot/cnt)+' ms':'')));
  if(chip){
   if(running||!n){
    /* 没跑完就一律"检测中"。注意这里不能写 chip.className='eg-chip '+... 之外的东西,
