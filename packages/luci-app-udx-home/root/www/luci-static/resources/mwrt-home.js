@@ -2092,7 +2092,7 @@ window._chart=new TrafficChart('traffic-canvas');
 initWind();
 loadScrStatus();
 wlbRefreshBadge();   /* 无线网桥: 首屏拉一次状态, 点亮按钮/广域网徽章 */
-setInterval(()=>{ui.gw();ui.dev();},2000);
+setInterval(()=>{if(!document.hidden){ui.gw();ui.dev();}},2000);
 /* 蜂窝信息单独放慢到 4 秒,且页面切走时不轮询:每次 info 都要抢 ttyUSB1,
    打太勤反而读不到东西(就是"有信号却显示未连接"的来源),回到页面立刻补一次 */
 setInterval(()=>{if(!document.hidden)ui.modem();},4000);
@@ -3174,7 +3174,7 @@ function hnatFetch(){XHR.get(HNAT_URL,{k:'hnat'},function(x,d){if(d&&typeof d===
    (实测下载 200M 不限), 会误导用户。后端 fancontrol 的 hqos_get/hqos_set 入口留着不动,
    eqos 包也保留, 等拿到联发科完整 QoS SDK 把"按流绑队列"补上后, 把这段 UI 接回来即可。 */
 
-function start(){poll();setInterval(poll,1800);startPreview();initDevImg();hnatFetch();setInterval(function(){if(!document.hidden){hnatFetch();}},5000);}
+function start(){poll();setInterval(function(){if(!document.hidden)poll();},5000);startPreview();initDevImg();hnatFetch();setInterval(function(){if(!document.hidden){hnatFetch();}},5000);}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
 })();
 
