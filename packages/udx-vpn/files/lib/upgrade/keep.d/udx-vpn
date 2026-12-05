@@ -1,0 +1,15 @@
+# 虚拟组网的用户数据必须跨 sysupgrade 保留，否则每次刷机都要重新入网。
+#
+# /etc/vpn/zerotier/ —— ZeroTier 的 home 目录：identity.secret（节点身份）、
+#   identity.public、networks.d/（已 join 的网络与成员缓存）。identity 一丢，
+#   node id 就变，controller 分配的虚拟 IP 也跟着变，远端 ACL 全部失效 ——
+#   这是"刷完机连不上原来那个网"的唯一原因。daemon 靠它自动重新加入已 join
+#   的网络，删了就得重新 join。
+# /etc/vpn/easytier/config.yaml —— 已经在 conffiles 里，这里不重复列。
+#   注意它被 rpcd-vpn.c 整份重写，不是 daemon 自己维护的状态。
+#
+# 不列的东西：
+#   * /etc/udx-vpn/key —— vpn 专用加密密钥。它跟着设备走，刷机不选"保留配置"
+#     时理应重置（旧密文解不开，页面会提示重新输入），不该进保留列表。
+#   * /etc/config/udx-vpn —— /etc/config/ 本来就在系统默认保留范围内。
+/etc/vpn/zerotier/

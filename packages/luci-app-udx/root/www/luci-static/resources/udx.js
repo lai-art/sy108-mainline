@@ -1263,6 +1263,17 @@ function notify(action, message, incomplete) {
             throw e;
         });
 }
+/* 轻量提示条：VPN 两个页面（view/vpn/easytier.js、view/vpn/zerotier.js）
+ * 共 46 处调用 `udx.message(text, type)`，本文件此前没有这个导出，调用会直接
+ * 抛 TypeError 并打断 .then 链——提示弹不出来，开关状态也不刷新。
+ * 这里按 LuCI 原生 ui.addNotification 实现：title 传 null，正文放在 <p> 里，
+ * 第二个参数直接当 alert-message 的类名用（主题 css 支持 success/error/
+ * warning/info/notice/danger）。返回节点，调用方可自行忽略。
+ * 与上面 notify() 的区别：notify() 包一层 Promise 并自己判成败，这里只负责
+ * "把一段现成文案显示出来"，不吞异常、不改调用方流程。 */
+function message(text, type) {
+    return ui.addNotification(null, E('p', {}, text || ''), type || 'info');
+}
 function button(label, action, style) {
     var b = E('button', {
         type : 'button',
@@ -1496,6 +1507,7 @@ return baseclass.extend({
     confirm : confirmAction,
     execute : execute,
     notify : notify,
+    message : message,
     button : button,
     table : table,
     list : list,

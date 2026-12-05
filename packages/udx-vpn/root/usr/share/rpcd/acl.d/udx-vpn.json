@@ -1,0 +1,37 @@
+{
+ "udx-vpn": {
+  "description": "SY108 虚拟组网（EasyTier / ZeroTier）",
+  "read": {
+   "ubus": {
+    "udx.vpn": [
+     "zerotier_status",
+     "zerotier_config",
+     "zerotier_reveal",
+     "zerotier_info",
+     "easytier_status",
+     "easytier_config",
+     "easytier_reveal",
+     "easytier_random_name",
+     "easytier_random_secret"
+    ]
+   },
+   "uci": [
+    "udx-vpn"
+   ]
+  },
+  "write": {
+   "ubus": {
+    "udx.vpn": [
+     "zerotier_switch",
+     "zerotier_save",
+     "easytier_switch",
+     "easytier_save",
+     "easytier_import"
+    ]
+   },
+   "uci": [
+    "udx-vpn"
+   ]
+  }
+ }
+}

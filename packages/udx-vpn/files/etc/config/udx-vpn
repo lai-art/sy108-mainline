@@ -1,0 +1,9 @@
+# SY108 VPN 服务开关（/etc/init.d/udx-easytier、udx-zerotier 读取）
+# enabled：0 不随机启动 / 1 随机启动；后端 ubus udx.vpn 的 switch 同步维护本文件
+# 注意：ZeroTier 网络 ID 不存这里，存 /etc/vpn/zerotier/network（后端 zerotier_save 读写）
+
+config easytier 'easytier'
+	option enabled '0'
+
+config zerotier 'zerotier'
+	option enabled '0'

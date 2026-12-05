@@ -1,0 +1,48 @@
+#!/bin/sh /etc/rc.common
+# ZeroTier 服务：procd 托管
+# 开关持久化在 /etc/config/udx-vpn（zerotier.enabled）；网络 ID 存
+# /etc/vpn/zerotier/network（纯文本，后端 zerotier_save 读写）。
+# 后端 ubus（udx.vpn zerotier_switch/zerotier_save）改开关后调用
+# /etc/init.d/udx-zerotier start|stop|restart，换网络 ID 的 join/leave 由后端
+# 通过 zerotier-cli 执行（daemon 会记住已 join 网络，重启自动重新加入）。
+#
+# 网卡名称与虚拟 IP 稳定性说明：
+#   - home 目录作为位置参数指定到 /etc/vpn/zerotier（overlay 持久存储），
+#     identity.secret 不随重启丢失 → node id 恒定 → controller 分配的
+#     虚拟 IP 保持不变；刷机不勾"保留配置"时随 /etc 一起清除，不留用户数据
+#   - 注意 -p 是"本地监听端口"选项（-p9993），不是 home 目录；传错会让
+#     daemon 解析参数后直接退出（表现为 start 成功但进程秒死）
+#   - Linux 接口名由网络 ID 派生（zt+hash），同一网络每次启动网卡名一致
+
+USE_PROCD=1
+START=99
+STOP=10
+
+PROG_ZT=/usr/bin/zerotier-one
+ZT_HOME=/etc/vpn/zerotier
+
+start_service() {
+	# 开机自启必须尊重开关（/etc/config/udx-vpn zerotier.enabled）：
+	# 开关未开时即使 rc.d 自启链接存在也不拉起 daemon，避免
+	# "进程运行中但页面开关未勾选"的状态错位
+	local enabled
+	config_load udx-vpn
+	config_get_bool enabled zerotier enabled 0
+	[ "$enabled" = "1" ] || return
+	# CLI 兼容：zerotier-cli 默认在 /var/lib/zerotier-one 找 zerotier-one.port
+	# 与 authtoken.secret。本树 /var 是指向 tmpfs 的软链，无法在镜像里预置
+	# （cp 合并 pkgdir 时与软链冲突），改为每次启动时重建该软链，指向
+	# daemon 真实持久 home，此后手工调用 zerotier-cli 无需 -p/-D 参数
+	mkdir -p /var/lib
+	ln -sfn /etc/vpn/zerotier /var/lib/zerotier-one
+	procd_open_instance zerotier
+	procd_set_param command "$PROG_ZT" "$ZT_HOME"
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger udx-vpn
+}

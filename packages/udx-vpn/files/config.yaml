@@ -1,0 +1,77 @@
+dhcp = false
+hostname = ""
+instance_name = ""
+ipv4 = "172.16.66.1/24"
+ipv6_public_addr_auto = false
+listeners = ["tcp://0.0.0.0:11010", "udp://0.0.0.0:11010", "wg://0.0.0.0:11011"]
+
+[[acl.acl_v1.chains]]
+chain_type = "Inbound"
+default_action = "Drop"
+description = "入站规则"
+enabled = true
+name = "Inbound"
+
+[[acl.acl_v1.chains.rules]]
+action = "Allow"
+description = "远程接口、Web后台"
+destination_ips = ["172.16.66.1"]
+enabled = true
+name = "TCP"
+ports = ["22", "443", "80", "8700"]
+priority = 1
+protocol = "TCP"
+source_ips = ["172.16.66.2", "172.16.66.3"]
+source_ports = []
+
+[[acl.acl_v1.chains.rules]]
+action = "Allow"
+description = "ping测试"
+destination_ips = []
+enabled = true
+name = "icmp"
+ports = []
+priority = 2
+protocol = "ICMP"
+source_ips = []
+source_ports = []
+
+[[acl.acl_v1.chains]]
+chain_type = "Outbound"
+default_action = "Allow"
+description = "出站规则"
+enabled = true
+name = "Outbound"
+
+[flags]
+accept_dns = false
+bind_device = false
+disable_kcp_input = false
+disable_p2p = false
+disable_quic_input = false
+disable_sym_hole_punching = false
+disable_tcp_hole_punching = false
+disable_udp_hole_punching = false
+disable_upnp = false
+enable_encryption = true
+enable_exit_node = false
+enable_ipv6 = true
+enable_kcp_proxy = false
+enable_quic_proxy = false
+latency_first = false
+lazy_p2p = false
+multi_thread = false
+need_p2p = false
+no_tun = false
+p2p_only = false
+private_mode = false
+proxy_forward_by_system = false
+relay_all_peer_rpc = false
+use_smoltcp = false
+
+[network_identity]
+network_name = ""
+network_secret = ""
+
+[[peer]]
+uri = "tcp://easytier.weiai.org.cn:11010"
