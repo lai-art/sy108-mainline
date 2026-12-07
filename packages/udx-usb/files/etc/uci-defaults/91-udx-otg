@@ -1,0 +1,7 @@
+#!/bin/sh
+# Preserve existing provisioning; only supply missing safe defaults.
+uci -q get udx-usb.main.otg_auto >/dev/null 2>&1 || uci set udx-usb.main.otg_auto=0
+uci -q get udx-usb.main.otg_insert_minor >/dev/null 2>&1 || uci set udx-usb.main.otg_insert_minor=''
+uci -q get udx-usb.main.otg_remove_minor >/dev/null 2>&1 || uci set udx-usb.main.otg_remove_minor=''
+uci commit udx-usb
+exit 0

@@ -8,3 +8,13 @@ config gadget 'main'
 	option vid '0x1d6b'
 	option dev_mac 'auto'
 	option host_mac 'auto'
+	# OTG 自动主从切换，默认关闭（0）。板载 MCU 负责 Type-C 协商和 VBUS 供电，
+	# 本机只负责按它的通知切换 USB 控制器角色。
+	# 1) 保持 otg_auto=0，插拔外设，查看 /run/udx-usb/mcu-events.log 里 event=raw
+	#    的 minor 码（两位小写十六进制，不带 0x）。
+	# 2) 把插入、拔出对应的 minor 码分别填入 otg_insert_minor / otg_remove_minor。
+	# 3) 把 otg_auto 设为 1，下次插拔即自动切换。手动切换用 udx-otg enter|exit。
+	# 切换角色需要内核提供 /sys/class/usb_role；没有该节点时只记录、不动作。
+	option otg_auto '0'
+	option otg_insert_minor ''
+	option otg_remove_minor ''

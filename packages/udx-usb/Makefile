@@ -4,7 +4,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=udx-usb
 PKG_VERSION:=1.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 PKG_LICENSE:=GPL-2.0-only
 PKGARCH:=all
 
@@ -24,7 +24,8 @@ endef
 define Package/udx-usb/description
   NCM hardware and software management modes with an optional
   password-authenticated ACM console. Requires the platform kernel's configfs,
-  libcomposite, NCM, PAM U3 and ACM support; does not control USB power/role.
+  libcomposite, NCM, PAM U3 and ACM support. OTG role control (udx-otg) is
+  opt-in and only flips the DWC3 role switch; the board MCU owns VBUS.
 endef
 
 define Package/udx-usb/conffiles

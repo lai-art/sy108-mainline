@@ -36,3 +36,13 @@ ADC3..5 通过 IIO `in_voltage3_raw`、`in_voltage4_raw`、`in_voltage5_raw` 暴
 电源事件可以早于用户态到达，驱动保留待处理请求。电源 ACK 仅在确有请求且系统进入关机阶段时发送，位于 UART device shutdown 之前；普通 restart 不发送该 ACK。USB ACK 在驱动内完成一次，用户态接收 uevent 后排队执行重连。
 
 MCU GPIO、休眠、Nearby、主动断电、Modem 供电及 MCU 固件升级没有正式用户接口。UART transport 为内建设备，不提供独立热重载或驱动解绑操作。
+
+## 未知帧的记录与转发
+
+驱动把每一帧合法的 `AA 60` 帧写入一个 32 项的环形日志，读 `/sys/kernel/debug/sy108-mcu/frames` 可查看，每行形如 `seq= t= minor= len= uevent= data=`。已知事件、请求应答和无法识别的帧都在其中。
+
+既不是已知事件、也不是待应答请求之应答的帧，视为 MCU 主动上报，驱动另用 `KOBJ_CHANGE` uevent 广播 `MCU_SEQ`（驱动内单调递增序号）、`MCU_MINOR`（两位小写十六进制）和 `MCU_DATA`（载荷十六进制）。内核不解释 minor 的含义，识别逻辑全部在用户态。
+
+用户态入口是 `hotplug.d/serial/92-sy108-otg`：它把每次通知追加到 `/run/udx-usb/mcu-events.log`（`event=raw` 表示未知帧），只有 `udx-usb.main.otg_auto=1` 且 minor 与 `otg_insert_minor` / `otg_remove_minor` 匹配时才调用 `udx-otg enter` / `exit`。新固件默认 `otg_auto=0`，只记录不切换。
+
+`udx-otg` 只写 DWC3 的 role switch（要求内核提供 `/sys/class/usb_role`）并重建或卸载管理 gadget，不控制 VBUS。主镜像的设备树没有 role switch（`dr_mode = "peripheral"`），所以现有主镜像上 `udx-otg` 只报「role switch 不可用」，管理 gadget 不受影响。

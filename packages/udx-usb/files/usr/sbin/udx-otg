@@ -1,0 +1,191 @@
+#!/bin/sh
+# Runtime OTG role control: flips the DWC3 role switch and tears down or
+# rebuilds the managed gadget. USB power is not touched here; the board MCU
+# owns VBUS and the Type-C negotiation. The management gadget is restored
+# after any failure, so a failed switch leaves the device reachable.
+UDX_RUN=/run/udx-usb
+UDX_G=/sys/kernel/config/usb_gadget/udx-usb
+UDX_UDC=/sys/class/udc/29100000.usb
+OTG_STATE=$UDX_RUN/otg-state
+OTG_ROLE=
+OTG_CURRENT=
+
+otg_error() { echo "udx-otg: $*" >&2; }
+
+# Serialise whole role-changing operations. Hotplug handlers for successive
+# MCU frames run concurrently; waiting here is intentional. A non-blocking
+# lock would drop a remove event arriving during enter and strand the device
+# in host mode without its management gadget. Status stays lock-free.
+mkdir -p "$UDX_RUN" 2>/dev/null
+[ -d "$UDX_RUN" ] || { otg_error "cannot create $UDX_RUN"; exit 1; }
+case "${1:-status}" in
+enter|exit)
+	exec 8>"$UDX_RUN/otg.lock" || { otg_error 'could not open OTG lock'; exit 1; }
+	flock -x 8 || { otg_error 'could not lock OTG operation'; exit 1; }
+	;;
+esac
+
+otg_find_role() {
+	local r device
+	OTG_ROLE= OTG_CURRENT=
+	for r in /sys/class/usb_role/*; do
+		[ -r "$r/role" ] || continue
+		device=$(readlink -f "$r/device" 2>/dev/null) || continue
+		# Only the dwc3 core device (29100000.usb) owns the controller role.
+		# In host role its xHCI child registers a role switch whose path also
+		# contains 29100000; writing that one does not change the controller.
+		case "$device" in
+			*/29100000.usb)
+				OTG_ROLE=$r
+				OTG_CURRENT=$(cat "$r/role" 2>/dev/null)
+				return 0
+				;;
+		esac
+	done
+	return 1
+}
+
+otg_lock() {
+	mkdir -p "$UDX_RUN" || return 1
+	umask 077
+	exec 9>"$UDX_RUN/control.lock" || return 1
+	flock -w 15 -x 9 || { otg_error 'another USB operation is active'; return 75; }
+}
+
+otg_unlock() { exec 9>&-; }
+
+# The caller owns fd 9 while the role and its state record are changed.
+otg_save_state() {
+	local now
+	now=$(date '+%Y-%m-%d %H:%M:%S') || return 1
+	{
+		printf 'role=%s\n' "$1"
+		printf 'timestamp=%s\n' "$now"
+	} > "$OTG_STATE.new" && mv "$OTG_STATE.new" "$OTG_STATE"
+}
+
+otg_gadget_bound() { [ "$(cat "$UDX_G/UDC" 2>/dev/null)" = "29100000.usb" ]; }
+
+# udx-usbctl queues stop through procd; do not switch role before it finishes.
+otg_wait_stopped() {
+	local tries=0
+	while [ "$tries" -lt 15 ]; do
+		[ -e "$UDX_RUN/pending" ] || [ -d "$UDX_G" ] || return 0
+		sleep 1
+		tries=$((tries + 1))
+	done
+	return 1
+}
+
+# After the role becomes device, dwc3 re-initialises the controller (a core
+# soft reset of about 100 ms) before the UDC is registered again. Creating the
+# gadget before that fails its preflight.
+otg_wait_udc() {
+	local tries=0
+	while [ "$tries" -lt 50 ]; do
+		[ -d "$UDX_UDC" ] && return 0
+		sleep 0.2
+		tries=$((tries + 1))
+	done
+	return 1
+}
+
+otg_restore_device() {
+	if otg_find_role; then
+		# Recovery may run before any role change (for example when gadget
+		# teardown fails). Writing "device" to an already-device switch can
+		# reset a healthy UDC, so only recover an actual host-role switch.
+		if [ "$OTG_CURRENT" != device ]; then
+			if otg_lock; then
+				printf 'device\n' > "$OTG_ROLE/role" ||
+					otg_error 'could not restore device role'
+				otg_save_state device || otg_error 'could not record device role'
+				otg_unlock
+			else
+				otg_error 'could not lock role recovery'
+			fi
+			otg_wait_udc || otg_error 'device controller did not reappear'
+		fi
+	else
+		otg_error 'DWC3 USB role switch is unavailable'
+	fi
+	# Nothing to rebuild when the management gadget never went away.
+	otg_gadget_bound && return 0
+	/usr/libexec/udx-usb-gadget start >/dev/null 2>&1 ||
+		otg_error 'could not restore the management gadget'
+}
+
+otg_fail() {
+	otg_error "$1"
+	otg_restore_device
+	return 1
+}
+
+otg_status() {
+	local bound=none state=absent stamp=none auto
+	if otg_find_role; then
+		printf 'role=%s\nrole_switch=%s\n' "$OTG_CURRENT" "$OTG_ROLE"
+	else
+		printf 'role=unavailable\nrole_switch=none\n'
+	fi
+	[ ! -r "$UDX_G/UDC" ] || bound=$(cat "$UDX_G/UDC" 2>/dev/null)
+	printf 'gadget_udc=%s\n' "${bound:-none}"
+	if [ -r "$OTG_STATE" ]; then
+		state=$(sed -n 's/^role=//p' "$OTG_STATE")
+		stamp=$(sed -n 's/^timestamp=//p' "$OTG_STATE")
+	fi
+	printf 'otg_state=%s\notg_timestamp=%s\n' "${state:-unknown}" "${stamp:-unknown}"
+	auto=$(uci -q get udx-usb.main.otg_auto 2>/dev/null) || auto=0
+	printf 'otg_auto=%s\n' "${auto:-0}"
+}
+
+otg_enter() {
+	otg_find_role || { otg_fail 'DWC3 USB role switch is unavailable'; exit 1; }
+	[ "$OTG_CURRENT" != host ] || return 0
+	/usr/sbin/udx-usbctl stop || { otg_fail 'could not queue gadget teardown'; exit 1; }
+	otg_wait_stopped || { otg_fail 'gadget teardown did not complete'; exit 1; }
+	otg_lock || { otg_restore_device; exit 1; }
+	if ! printf 'host\n' > "$OTG_ROLE/role"; then
+		otg_unlock
+		otg_fail 'could not select host role'
+		exit 1
+	fi
+	if ! otg_save_state host; then
+		otg_unlock
+		otg_fail 'could not record host role'
+		exit 1
+	fi
+	otg_unlock
+}
+
+otg_exit() {
+	otg_find_role || { otg_fail 'DWC3 USB role switch is unavailable'; exit 1; }
+	if [ "$OTG_CURRENT" = device ] && otg_gadget_bound; then
+		otg_save_state device || otg_error 'could not record device role'
+		return 0
+	fi
+	otg_lock || { otg_restore_device; exit 1; }
+	if ! printf 'device\n' > "$OTG_ROLE/role"; then
+		otg_unlock
+		otg_fail 'could not select device role'
+		exit 1
+	fi
+	otg_unlock
+	otg_wait_udc || { otg_fail 'device controller did not reappear'; exit 1; }
+	/usr/libexec/udx-usb-gadget start ||
+		{ otg_fail 'could not restart the management gadget'; exit 1; }
+	otg_lock || { otg_restore_device; exit 1; }
+	if ! otg_save_state device; then
+		otg_unlock
+		otg_fail 'could not record device role'
+		exit 1
+	fi
+	otg_unlock
+}
+
+case "${1:-status}" in
+	status) [ "$#" -le 1 ] || { echo 'usage: udx-otg [status|enter|exit]' >&2; exit 64; }; otg_status ;;
+	enter) [ "$#" = 1 ] || exit 64; otg_enter ;;
+	exit) [ "$#" = 1 ] || exit 64; otg_exit ;;
+	*) echo 'usage: udx-otg [status|enter|exit]' >&2; exit 64 ;;
+esac

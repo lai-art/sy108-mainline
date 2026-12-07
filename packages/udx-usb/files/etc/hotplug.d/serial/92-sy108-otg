@@ -1,0 +1,38 @@
+#!/bin/sh
+# Journal every notification from the board MCU. Automatic role changes are
+# strictly opt-in: they need otg_auto=1 plus the minor codes learned from this
+# journal, so a fresh image only records and never switches role.
+case "$ACTION" in add|bind|change) ;; *) return 0;; esac
+case "$(readlink "/sys$DEVPATH/driver" 2>/dev/null)" in
+	*/sy108-mcu) ;; *) return 0;;
+esac
+
+mkdir -p /run/udx-usb
+LOG=/run/udx-usb/mcu-events.log
+# event=raw marks a frame the kernel did not recognise. MCU_MINOR is two lower
+# case hex digits without a 0x prefix; MCU_DATA is the payload in hex.
+# up= is /proc/uptime seconds, for lining entries up with plug/unplug times.
+printf '%s up=%s event=%s seq=%s minor=%s data=%s\n' \
+	"$(date '+%Y-%m-%d %H:%M:%S')" "$(cut -d. -f1 /proc/uptime)" \
+	"${MCU_EVENT:-raw}" "${MCU_SEQ:-}" "${MCU_MINOR:-}" "${MCU_DATA:-}" \
+	>> "$LOG" ||
+	logger -t sy108-otg 'Could not record MCU event'
+# /run is RAM: keep at most one previous copy of bounded size.
+if [ "$(wc -c < "$LOG")" -gt 65536 ]; then
+	mv "$LOG" "$LOG.1"
+fi
+
+[ -n "${MCU_MINOR:-}" ] || return 0
+[ "$(uci -q get udx-usb.main.otg_auto 2>/dev/null)" = 1 ] || return 0
+insert=$(uci -q get udx-usb.main.otg_insert_minor 2>/dev/null)
+remove=$(uci -q get udx-usb.main.otg_remove_minor 2>/dev/null)
+insert=$(echo "${insert#0x}" | tr 'A-F' 'a-f')
+remove=$(echo "${remove#0x}" | tr 'A-F' 'a-f')
+if [ -n "$insert" ] && [ "$MCU_MINOR" = "$insert" ]; then
+	/usr/sbin/udx-otg enter >/dev/null 2>&1 ||
+		logger -t sy108-otg 'Could not enter USB host mode'
+elif [ -n "$remove" ] && [ "$MCU_MINOR" = "$remove" ]; then
+	/usr/sbin/udx-otg exit >/dev/null 2>&1 ||
+		logger -t sy108-otg 'Could not restore USB device mode'
+fi
+return 0
