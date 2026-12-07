@@ -2,7 +2,7 @@ diff --git a/drivers/iio/adc/sy108-mcu.c b/drivers/iio/adc/sy108-mcu.c
 index 13a0b8c..c39734a 100644
 --- a/drivers/iio/adc/sy108-mcu.c
 +++ b/drivers/iio/adc/sy108-mcu.c
-@@ -557,6 +557,44 @@ static const struct iio_chan_spec sy108_channels[] = {
+@@ -557,6 +557,58 @@ static const struct iio_chan_spec sy108_channels[] = {
  	SY108_ADC(5),
  };
  
@@ -34,9 +34,23 @@ index 13a0b8c..c39734a 100644
 +		ret = sy108_request(mcu, (u8)minor, n > 2 ? p : NULL,
 +				    n > 2 ? (unsigned int)(n - 2) : 0,
 +				    0x60, (u8)reply_len, reply);
-+		if (ret == -ETIMEDOUT)
-+			/* The frame may still have arrived late and been logged. */
++		if (ret == -ETIMEDOUT) {
++			/* v2: the MCU never answers unknown minors, so no late
++			 * reply will ever drain the AA60 no-transaction-ID wedge
++			 * and every later probe would be rejected forever. Clear
++			 * the wedge explicitly; a genuinely late reply may still
++			 * be logged by sy108_raw_log() and worst-case matches a
++			 * later probe's completion -- acceptable for probing,
++			 * since every frame is captured verbatim in debugfs.
++			 */
++			unsigned long flags;
++			spin_lock_irqsave(&mcu->rx_lock, flags);
++			mcu->link_error = 0;
++			mcu->orphan_reply = false;
++			mcu->waiting = false;
++			spin_unlock_irqrestore(&mcu->rx_lock, flags);
 +			return count;
++		}
 +		if (ret)
 +			return ret;
 +	}
@@ -47,7 +61,7 @@ index 13a0b8c..c39734a 100644
  static ssize_t firmware_version_show(struct device *dev,
  				     struct device_attribute *attr, char *buf)
  {
-@@ -595,6 +633,7 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
+@@ -595,6 +647,7 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
  }
  static DEVICE_ATTR_RO(status);
  static struct attribute *sy108_attrs[] = {
