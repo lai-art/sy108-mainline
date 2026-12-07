@@ -1,7 +1,13 @@
 diff --git a/drivers/iio/adc/sy108-mcu.c b/drivers/iio/adc/sy108-mcu.c
 --- a/drivers/iio/adc/sy108-mcu.c
 +++ b/drivers/iio/adc/sy108-mcu.c
-@@ -287,12 +287,24 @@
+@@ -287,12 +287,30 @@
++/* LDROM ISP passthrough state; see the isp_write docstring below. */
++static bool isp_mode;
++static u8 isp_buf[4096];
++static size_t isp_len;
++static DEFINE_SPINLOCK(isp_lock);
++
  static size_t sy108_receive(struct serdev_device *serdev, const u8 *data,
  			    size_t count)
  {
@@ -26,7 +32,7 @@ diff --git a/drivers/iio/adc/sy108-mcu.c b/drivers/iio/adc/sy108-mcu.c
  		goto out;
  	mcu->rx_bytes += count;
  	for (n = 0; n < count; n++) {
-@@ -554,12 +566,129 @@
+@@ -554,12 +572,135 @@
  static const struct iio_chan_spec sy108_channels[] = {
  	SY108_ADC(3),
  	SY108_ADC(4),
@@ -91,10 +97,16 @@ diff --git a/drivers/iio/adc/sy108-mcu.c b/drivers/iio/adc/sy108-mcu.c
 + * isp_write injects raw bytes straight to the UART (hex text, any
 + * whitespace between byte pairs); while passthrough is active every
 + * received byte is captured verbatim and isp_rx drains it as hex. */
-+static bool isp_mode;
-+static u8 isp_buf[4096];
-+static size_t isp_len;
-+static DEFINE_SPINLOCK(isp_lock);
++static int isp_hexval(char c)
++{
++	if (c >= '0' && c <= '9')
++		return c - '0';
++	if (c >= 'a' && c <= 'f')
++		return c - 'a' + 10;
++	if (c >= 'A' && c <= 'F')
++		return c - 'A' + 10;
++	return -1;
++}
 +
 +static ssize_t isp_write_store(struct device *dev,
 +			       struct device_attribute *attr, const char *buf,
@@ -108,7 +120,7 @@ diff --git a/drivers/iio/adc/sy108-mcu.c b/drivers/iio/adc/sy108-mcu.c
 +	int written;
 +
 +	for (i = 0; i < count; i++) {
-+		int v = hex_to_bin(buf[i]);
++		int v = isp_hexval(buf[i]);
 +
 +		if (v < 0)
 +			continue; /* tolerate whitespace/newline etc. */
@@ -156,7 +168,7 @@ diff --git a/drivers/iio/adc/sy108-mcu.c b/drivers/iio/adc/sy108-mcu.c
  	struct sy108_mcu *mcu = dev_get_drvdata(dev);
  	char version[65];
  	unsigned int i;
-@@ -592,12 +721,15 @@
+@@ -592,12 +733,15 @@
  		mcu->ack_failures, mcu->last_ack_seq, mcu->last_ack_error);
  	spin_unlock_irqrestore(&mcu->rx_lock, flags);
  	return count;
