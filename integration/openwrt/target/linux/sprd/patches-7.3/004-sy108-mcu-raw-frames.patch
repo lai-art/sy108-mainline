@@ -69,7 +69,7 @@ Signed-off-by: lai-art <63356534+lai-art@users.noreply.github.com>
  struct sy108_event {
  	u64 sequence;
  	u8 minor;
-@@ -49,8 +67,135 @@ struct sy108_mcu {
+@@ -49,8 +67,142 @@ struct sy108_mcu {
  	u64 poweroff_events, usb_reset_events;
  	u64 ack_attempts, ack_failures, last_ack_seq;
  	int last_ack_error;
@@ -79,19 +79,26 @@ Signed-off-by: lai-art <63356534+lai-art@users.noreply.github.com>
 +	u64 raw_seq;
 +	struct work_struct raw_work;
 +	struct dentry *dbg_dir;
- };
- 
++};
++
 +static void sy108_raw_uevent(struct sy108_mcu *mcu,
 +			     const struct sy108_raw *r)
 +{
 +	char minor_env[24], data_env[160], seq_env[32];
++	static const char hexdigits[] = "0123456789abcdef";
 +	char *envp[4];
++	unsigned int i;
 +
 +	snprintf(seq_env, sizeof(seq_env), "MCU_SEQ=%llu", r->seq);
 +	snprintf(minor_env, sizeof(minor_env), "MCU_MINOR=%02x", r->minor);
 +	/* data_env holds "MCU_DATA=" plus two hex digits per payload byte. */
 +	memcpy(data_env, "MCU_DATA=", sizeof("MCU_DATA="));
-+	bin2hex(data_env + sizeof("MCU_DATA=") - 1, r->data, r->len);
++	for (i = 0; i < r->len; i++) {
++		data_env[sizeof("MCU_DATA=") - 1 + 2 * i] =
++			hexdigits[r->data[i] >> 4];
++		data_env[sizeof("MCU_DATA=") - 1 + 2 * i + 1] =
++			hexdigits[r->data[i] & 0xf];
++	}
 +	data_env[sizeof("MCU_DATA=") - 1 + 2 * r->len] = '\0';
 +	envp[0] = seq_env;
 +	envp[1] = minor_env;
@@ -195,8 +202,8 @@ Signed-off-by: lai-art <63356534+lai-art@users.noreply.github.com>
 +	.read = seq_read,
 +	.llseek = seq_lseek,
 +	.release = single_release,
-+};
-+
+ };
+ 
 +static void sy108_dbg_remove(void *data)
 +{
 +	debugfs_remove_recursive(((struct sy108_mcu *)data)->dbg_dir);
@@ -205,7 +212,7 @@ Signed-off-by: lai-art <63356534+lai-art@users.noreply.github.com>
  static size_t sy108_encode(u8 minor, const u8 *payload, unsigned int len,
  			   u8 *frame)
  {
-@@ -73,9 +218,11 @@ static size_t sy108_encode(u8 minor, const u8 *payload, unsigned int len,
+@@ -73,9 +225,11 @@ static size_t sy108_encode(u8 minor, const u8 *payload, unsigned int len,
  static void sy108_handle_frame(struct sy108_mcu *mcu, const u8 *frame)
  {
  	u8 minor = frame[4], len = frame[5];
@@ -217,7 +224,7 @@ Signed-off-by: lai-art <63356534+lai-art@users.noreply.github.com>
  	if ((minor == 0x04 && !len) || (minor == 0x0a && len == 1)) {
  		if (mcu->event_count == SY108_EVENT_MAX) {
  			mcu->link_error = -EOVERFLOW;
-@@ -119,7 +266,15 @@ static void sy108_handle_frame(struct sy108_mcu *mcu, const u8 *frame)
+@@ -119,7 +273,15 @@ static void sy108_handle_frame(struct sy108_mcu *mcu, const u8 *frame)
  		mcu->response_error = 0;
  		mcu->waiting = false;
  		complete(&mcu->response);
@@ -233,7 +240,7 @@ Signed-off-by: lai-art <63356534+lai-art@users.noreply.github.com>
  }
  
  static size_t sy108_receive(struct serdev_device *serdev, const u8 *data,
-@@ -454,6 +609,7 @@ static void sy108_stop(void *data)
+@@ -454,6 +616,7 @@ static void sy108_stop(void *data)
  	}
  	spin_unlock_irqrestore(&mcu->rx_lock, flags);
  	cancel_work_sync(&mcu->event_work);
@@ -241,7 +248,7 @@ Signed-off-by: lai-art <63356534+lai-art@users.noreply.github.com>
  }
  
  static int sy108_probe(struct serdev_device *serdev)
-@@ -473,6 +629,7 @@ static int sy108_probe(struct serdev_device *serdev)
+@@ -473,6 +636,7 @@ static int sy108_probe(struct serdev_device *serdev)
  	spin_lock_init(&mcu->rx_lock);
  	init_completion(&mcu->response);
  	INIT_WORK(&mcu->event_work, sy108_events);
@@ -249,7 +256,7 @@ Signed-off-by: lai-art <63356534+lai-art@users.noreply.github.com>
  	serdev_device_set_drvdata(serdev, mcu);
  	serdev_device_set_client_ops(serdev, &sy108_serdev_ops);
  
-@@ -520,6 +677,14 @@ static int sy108_probe(struct serdev_device *serdev)
+@@ -520,6 +684,14 @@ static int sy108_probe(struct serdev_device *serdev)
  	ret = devm_register_reboot_notifier(dev, &mcu->reboot);
  	if (ret)
  		return ret;
