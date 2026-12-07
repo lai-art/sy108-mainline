@@ -1,8 +1,35 @@
 diff --git a/drivers/iio/adc/sy108-mcu.c b/drivers/iio/adc/sy108-mcu.c
-index 13a0b8c..c39734a 100644
 --- a/drivers/iio/adc/sy108-mcu.c
 +++ b/drivers/iio/adc/sy108-mcu.c
-@@ -557,6 +557,58 @@ static const struct iio_chan_spec sy108_channels[] = {
+@@ -287,12 +287,24 @@
+ static size_t sy108_receive(struct serdev_device *serdev, const u8 *data,
+ 			    size_t count)
+ {
+ 	struct sy108_mcu *mcu = serdev_device_get_drvdata(serdev);
+ 	unsigned long flags;
+ 	size_t n;
++
++	if (isp_mode) {
++		unsigned long iflags;
++
++		spin_lock_irqsave(&isp_lock, iflags);
++		if (isp_len + count <= sizeof(isp_buf)) {
++			memcpy(isp_buf + isp_len, data, count);
++			isp_len += count;
++		}
++		spin_unlock_irqrestore(&isp_lock, iflags);
++		return count;
++	}
+ 
+ 	spin_lock_irqsave(&mcu->rx_lock, flags);
+ 	if (mcu->stopping)
+ 		goto out;
+ 	mcu->rx_bytes += count;
+ 	for (n = 0; n < count; n++) {
+@@ -554,12 +566,129 @@
+ static const struct iio_chan_spec sy108_channels[] = {
+ 	SY108_ADC(3),
+ 	SY108_ADC(4),
  	SY108_ADC(5),
  };
  
@@ -58,14 +85,90 @@ index 13a0b8c..c39734a 100644
 +}
 +static DEVICE_ATTR_WO(cmd);
 +
++/* LDROM ISP passthrough (debug-only, same lifecycle as the cmd probe):
++ * the LDROM bootloader speaks a different framing (AA 40 00 <cmd> FF 01
++ * ... additive checksum) that the AA 60 runtime parser above discards.
++ * isp_write injects raw bytes straight to the UART (hex text, any
++ * whitespace between byte pairs); while passthrough is active every
++ * received byte is captured verbatim and isp_rx drains it as hex. */
++static bool isp_mode;
++static u8 isp_buf[4096];
++static size_t isp_len;
++static DEFINE_SPINLOCK(isp_lock);
++
++static ssize_t isp_write_store(struct device *dev,
++			       struct device_attribute *attr, const char *buf,
++			       size_t count)
++{
++	struct sy108_mcu *mcu = dev_get_drvdata(dev);
++	u8 raw[128];
++	unsigned int half = 0, total = 0;
++	size_t i;
++	unsigned long flags;
++	int written;
++
++	for (i = 0; i < count; i++) {
++		int v = hex_to_bin(buf[i]);
++
++		if (v < 0)
++			continue; /* tolerate whitespace/newline etc. */
++		if (total >= sizeof(raw) * 2)
++			return -EINVAL;
++		if (half++ & 1)
++			raw[total++] |= v;
++		else
++			raw[total] = v << 4;
++	}
++	if (!total)
++		return -EINVAL;
++
++	spin_lock_irqsave(&isp_lock, flags);
++	isp_mode = true;
++	isp_len = 0;
++	spin_unlock_irqrestore(&isp_lock, flags);
++
++	written = serdev_device_write(mcu->serdev, raw, total, SY108_TIMEOUT);
++	return written < 0 ? written : count;
++}
++static DEVICE_ATTR_WO(isp_write);
++
++static ssize_t isp_rx_show(struct device *dev, struct device_attribute *attr,
++			   char *buf)
++{
++	unsigned long flags;
++	size_t i, pos = 0;
++
++	spin_lock_irqsave(&isp_lock, flags);
++	for (i = 0; i < isp_len && pos + 3 < PAGE_SIZE; i++)
++		pos += scnprintf(buf + pos, PAGE_SIZE - pos, "%02x ",
++				 isp_buf[i]);
++	isp_len = 0;
++	spin_unlock_irqrestore(&isp_lock, flags);
++	if (pos)
++		buf[pos++] = '\n';
++	return pos;
++}
++static DEVICE_ATTR_RO(isp_rx);
++
  static ssize_t firmware_version_show(struct device *dev,
  				     struct device_attribute *attr, char *buf)
  {
-@@ -595,6 +647,7 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
+ 	struct sy108_mcu *mcu = dev_get_drvdata(dev);
+ 	char version[65];
+ 	unsigned int i;
+@@ -592,12 +721,15 @@
+ 		mcu->ack_failures, mcu->last_ack_seq, mcu->last_ack_error);
+ 	spin_unlock_irqrestore(&mcu->rx_lock, flags);
+ 	return count;
  }
  static DEVICE_ATTR_RO(status);
  static struct attribute *sy108_attrs[] = {
 +	&dev_attr_cmd.attr,
++	&dev_attr_isp_write.attr,
++	&dev_attr_isp_rx.attr,
  	&dev_attr_firmware_version.attr,
  	&dev_attr_status.attr,
  	&dev_attr_event.attr,
+ 	NULL,
+ };
+ ATTRIBUTE_GROUPS(sy108);
