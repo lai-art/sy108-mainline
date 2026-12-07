@@ -1,0 +1,57 @@
+diff --git a/drivers/iio/adc/sy108-mcu.c b/drivers/iio/adc/sy108-mcu.c
+index 13a0b8c..c39734a 100644
+--- a/drivers/iio/adc/sy108-mcu.c
++++ b/drivers/iio/adc/sy108-mcu.c
+@@ -557,6 +557,44 @@ static const struct iio_chan_spec sy108_channels[] = {
+ 	SY108_ADC(5),
+ };
+ 
++/* Probe-only: write "<minor> [expected_len] [p0 p1 p2 p3]" to issue an
++ * arbitrary AA60 request. The reply frame is captured by sy108_raw_log()
++ * and readable at /sys/kernel/debug/sy108-mcu/frames. Never enabled in
++ * production images. */
++static ssize_t cmd_store(struct device *dev, struct device_attribute *attr,
++			 const char *buf, size_t count)
++{
++	struct sy108_mcu *mcu = dev_get_drvdata(dev);
++	unsigned int minor, reply_len = 64, payload[4] = {0};
++	u8 p[4];
++	unsigned int n, i;
++	int ret;
++
++	n = sscanf(buf, "%u %u %u %u %u %u", &minor, &reply_len,
++		   &payload[0], &payload[1], &payload[2], &payload[3]);
++	if (n < 1 || minor > 0xff || reply_len > 64)
++		return -EINVAL;
++	for (i = 0; i < 4; i++)
++		p[i] = (u8)payload[i];
++
++	{
++		u8 reply[64];
++		/* expected = 0 means "no strict match": use a reply minor that
++		 * cannot be an event; frames are still logged regardless.
++		 */
++		ret = sy108_request(mcu, (u8)minor, n > 2 ? p : NULL,
++				    n > 2 ? (unsigned int)(n - 2) : 0,
++				    0x60, (u8)reply_len, reply);
++		if (ret == -ETIMEDOUT)
++			/* The frame may still have arrived late and been logged. */
++			return count;
++		if (ret)
++			return ret;
++	}
++	return count;
++}
++static DEVICE_ATTR_WO(cmd);
++
+ static ssize_t firmware_version_show(struct device *dev,
+ 				     struct device_attribute *attr, char *buf)
+ {
+@@ -595,6 +633,7 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
+ }
+ static DEVICE_ATTR_RO(status);
+ static struct attribute *sy108_attrs[] = {
++	&dev_attr_cmd.attr,
+ 	&dev_attr_firmware_version.attr,
+ 	&dev_attr_status.attr,
+ 	&dev_attr_event.attr,
