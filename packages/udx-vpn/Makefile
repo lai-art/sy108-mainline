@@ -13,6 +13,7 @@ PKG_NAME:=udx-vpn
 PKG_VERSION:=1.0
 PKG_RELEASE:=1
 PKG_LICENSE:=GPL-2.0-only
+PKG_BUILD_DEPENDS:=luci-base/host
 SY108_SOURCE_PATHS := packages/udx-vpn
 include $(SY108_RECIPE_DIR)../source.mk
 include $(INCLUDE_DIR)/package.mk
@@ -50,6 +51,9 @@ define Build/Compile
 	$(TARGET_CC) $(TARGET_CPPFLAGS) $(TARGET_CFLAGS) -std=c11 \
 	 $(PKG_BUILD_DIR)/packages/udx-vpn/src/rpcd-vpn.c \
 	 $(TARGET_LDFLAGS) -ljson-c -lcrypto -o $(PKG_BUILD_DIR)/rpcd-vpn
+	# EasyTier/ZeroTier LuCI 视图的 _() 文案需要编译成 lmo，否则中文界面显示英文
+	po2lmo $(PKG_BUILD_DIR)/packages/udx-vpn/po/zh_Hans/udx-vpn.po \
+	 $(PKG_BUILD_DIR)/udx-vpn.zh-cn.lmo
 endef
 
 define Package/udx-vpn/install
@@ -79,6 +83,9 @@ define Package/udx-vpn/install
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/packages/udx-vpn/root/usr/share/luci/menu.d/udx-vpn.json $(1)/usr/share/luci/menu.d/
 	$(INSTALL_DIR) $(1)/usr/share/rpcd/acl.d
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/packages/udx-vpn/root/usr/share/rpcd/acl.d/udx-vpn.json $(1)/usr/share/rpcd/acl.d/
+	# 中文翻译目录：LuCI 加载 /usr/lib/lua/luci/i18n/*.zh-cn.lmo
+	$(INSTALL_DIR) $(1)/usr/lib/lua/luci/i18n
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/udx-vpn.zh-cn.lmo $(1)/usr/lib/lua/luci/i18n/
 	# keep.d：/etc/vpn/zerotier/（identity.secret + networks.d）必须跨刷机保留，
 	# 否则每次 sysupgrade 都换一个新 node id、虚拟 IP 跟着变。
 	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d

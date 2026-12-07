@@ -1,0 +1,974 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_Hans\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+# EasyTier / ZeroTier 管理页中文文案（packages/udx-vpn）。
+# 由两个 JS 视图中的 _() 文案提取；po2lmo 编译为 udx-vpn.zh-cn.lmo 后由 LuCI 加载。
+
+msgid "Any"
+msgstr "任意"
+
+msgid "Inbound"
+msgstr "入站"
+
+msgid "Outbound"
+msgstr "出站"
+
+msgid "Forward"
+msgstr "转发"
+
+msgid "Latency-first mode"
+msgstr "低延迟优先模式"
+
+msgid "Ignore relay latency and prefer the path with the lowest latency"
+msgstr "忽略中继延迟，优先选择延迟最低的路径"
+
+msgid "Userspace TCP/IP stack"
+msgstr "用户态 TCP/IP 协议栈"
+
+msgid "Use a userspace TCP/IP stack to avoid OS firewall issues that prevent subnet proxy/KCP proxy"
+msgstr "使用用户态 TCP/IP 协议栈，避免系统防火墙问题导致子网代理/KCP 代理不可用"
+
+msgid "Disable IPv6"
+msgstr "禁用 IPv6"
+
+msgid "Disable IPv6 on this node and communicate over IPv4 only"
+msgstr "在本节点禁用 IPv6，仅通过 IPv4 通信"
+
+msgid "Auto-acquire public IPv6"
+msgstr "自动获取公网 IPv6"
+
+msgid "Automatically obtain a public IPv6 address from peers sharing an IPv6 subnet"
+msgstr "从共享 IPv6 子网的对端自动获取公网 IPv6 地址"
+
+msgid "Enable KCP proxy"
+msgstr "启用 KCP 代理"
+
+msgid "Convert TCP traffic to KCP to reduce latency and improve throughput"
+msgstr "将 TCP 流量转换为 KCP，以降低延迟并提升吞吐"
+
+msgid "Disable KCP input"
+msgstr "禁用 KCP 入站"
+
+msgid "Disable inbound KCP traffic; nodes with KCP proxy enabled can still connect to this node"
+msgstr "禁用入站 KCP 流量；已启用 KCP 代理的节点仍可连接本节点"
+
+msgid "Enable QUIC proxy"
+msgstr "启用 QUIC 代理"
+
+msgid "Convert TCP traffic to QUIC to reduce latency and improve throughput"
+msgstr "将 TCP 流量转换为 QUIC，以降低延迟并提升吞吐"
+
+msgid "Disable QUIC input"
+msgstr "禁用 QUIC 入站"
+
+msgid "Disable inbound QUIC traffic; nodes with QUIC proxy enabled can still connect to this node over TCP"
+msgstr "禁用入站 QUIC 流量；已启用 QUIC 代理的节点仍可通过 TCP 连接本节点"
+
+msgid "Disable P2P"
+msgstr "禁用 P2P"
+
+msgid "Disable automatic P2P. Nodes with need_p2p enabled can still establish P2P with this node"
+msgstr "禁用自动 P2P；启用了 need_p2p 的节点仍可与本节点建立 P2P"
+
+msgid "P2P only"
+msgstr "仅 P2P"
+
+msgid "Communicate only with peers that have established P2P connections, without relaying through other nodes"
+msgstr "仅与已建立 P2P 连接的对端通信，不通过其他节点中继"
+
+msgid "Lazy P2P"
+msgstr "懒 P2P"
+
+msgid "Establish P2P only when actual traffic requires a peer. Nodes with need_p2p enabled are still connected proactively"
+msgstr "仅在实际流量需要时才建立 P2P；启用了 need_p2p 的节点仍会主动连接"
+
+msgid "Physical NIC only"
+msgstr "仅物理网卡"
+
+msgid "Bind outbound traffic to the physical NIC only, preventing packets from re-entering the TUN adapter"
+msgstr "仅将出站流量绑定到物理网卡，避免数据包重新进入 TUN 适配器"
+
+msgid "No TUN mode"
+msgstr "无 TUN 模式"
+
+msgid "Do not create a TUN adapter; run in listen/relay mode only"
+msgstr "不创建 TUN 适配器，仅以监听/中继模式运行"
+
+msgid "Enable exit node"
+msgstr "启用出口节点"
+
+msgid "Allow this node to become an exit node"
+msgstr "允许本节点成为出口节点"
+
+msgid "Relay all peer RPC"
+msgstr "中继所有对端 RPC"
+
+msgid "Relay RPC packets of all peers, even peers not in the relay network whitelist"
+msgstr "中继所有对端的 RPC 包，即使对端不在中继网络白名单内"
+
+msgid "Require P2P"
+msgstr "要求 P2P"
+
+msgid "Require peers to actively establish P2P connections with this node even if lazy_p2p is enabled"
+msgstr "即使启用了 lazy_p2p，也要求对端主动与本节点建立 P2P 连接"
+
+msgid "Multi-threaded"
+msgstr "多线程"
+
+msgid "Enable multi-threaded packet processing to improve throughput on multi-core devices"
+msgstr "启用多线程包处理，提升多核设备吞吐"
+
+msgid "System forwarding"
+msgstr "系统转发"
+
+msgid "Forward subnet proxy packets via the kernel and disable the built-in NAT"
+msgstr "通过内核转发子网代理数据包，并禁用内置 NAT"
+
+msgid "Disable encryption"
+msgstr "禁用加密"
+
+msgid "Disable peer communication encryption. Encryption is on by default; enabling this option turns it off and must match peer settings."
+msgstr "禁用对端通信加密。默认启用加密；勾选此项会关闭加密，且必须与对端设置一致。"
+
+msgid "Disable TCP hole punching"
+msgstr "禁用 TCP 打洞"
+
+msgid "Do not perform TCP hole punching"
+msgstr "不进行 TCP 打洞"
+
+msgid "Disable UDP hole punching"
+msgstr "禁用 UDP 打洞"
+
+msgid "Do not perform UDP hole punching"
+msgstr "不进行 UDP 打洞"
+
+msgid "UDP broadcast relay"
+msgstr "UDP 广播中继"
+
+msgid "Windows platform only"
+msgstr "仅 Windows 平台"
+
+msgid "Disable UPnP"
+msgstr "禁用 UPnP"
+
+msgid "Disable UPnP/NAT-PMP port mapping while the qualifying monitor runs; automatic port mapping is enabled by default"
+msgstr "在符合条件的监控运行时禁用 UPnP/NAT-PMP 端口映射；默认启用自动端口映射"
+
+msgid "Disable symmetric NAT hole punching"
+msgstr "禁用对称 NAT 打洞"
+
+msgid "Disable symmetric NAT hole punching (birthday attack); treat symmetric NAT as cone NAT"
+msgstr "禁用对称 NAT 打洞（生日攻击）；将对称 NAT 视为锥形 NAT"
+
+msgid "Enable magic DNS"
+msgstr "启用魔法 DNS"
+
+msgid "Allow accessing virtual IPv4 addresses of other nodes via the EasyTier DNS server, e.g. node1.et.net"
+msgstr "允许通过 EasyTier DNS 服务器访问其他节点的虚拟 IPv4 地址，例如 node1.et.net"
+
+msgid "Enable private mode"
+msgstr "启用私有模式"
+
+msgid "Do not allow nodes using a different network name or password to perform handshake relaying through this node"
+msgstr "不允许使用不同网络名称或密码的节点通过本节点进行握手中继"
+
+msgid "%dd %dh %dm"
+msgstr "%d 天 %d 小时 %d 分"
+
+msgid "%dh %dm"
+msgstr "%d 小时 %d 分"
+
+msgid "%dm %ds"
+msgstr "%d 分 %d 秒"
+
+msgid "%ds"
+msgstr "%d 秒"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Enabled, process not running"
+msgstr "已启用，进程未运行"
+
+msgid "Running (no autostart)"
+msgstr "运行中（未开机自启）"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Failed to load configuration: %s"
+msgstr "加载配置失败：%s"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Refresh"
+msgstr "刷新"
+
+msgid "Autostart is enabled but the process is not running. Please check the configuration file."
+msgstr "已启用开机自启但进程未运行，请检查配置文件。"
+
+msgid "Running status"
+msgstr "运行状态"
+
+msgid "Enable EasyTier"
+msgstr "启用 EasyTier"
+
+msgid "Process"
+msgstr "进程"
+
+msgid "PID"
+msgstr "PID"
+
+msgid "Uptime"
+msgstr "运行时长"
+
+msgid "Autostart"
+msgstr "开机自启"
+
+msgid "Virtual network"
+msgstr "虚拟网络"
+
+msgid "Install path"
+msgstr "安装路径"
+
+msgid "Config file"
+msgstr "配置文件"
+
+msgid "File checks"
+msgstr "文件检查"
+
+msgid "Node information"
+msgstr "节点信息"
+
+msgid "Virtual IPv4"
+msgstr "虚拟 IPv4"
+
+msgid "Hostname"
+msgstr "主机名"
+
+msgid "Route"
+msgstr "路由"
+
+msgid "Protocol"
+msgstr "协议"
+
+msgid "Latency"
+msgstr "延迟"
+
+msgid "Upload"
+msgstr "上传"
+
+msgid "Download"
+msgstr "下载"
+
+msgid "Packet loss"
+msgstr "丢包率"
+
+msgid "NAT type"
+msgstr "NAT 类型"
+
+msgid "Kernel version"
+msgstr "内核版本"
+
+msgid "No node information"
+msgstr "无节点信息"
+
+msgid "Server"
+msgstr "服务器"
+
+msgid "Local"
+msgstr "本地"
+
+msgid "EasyTier status backend unavailable: %s"
+msgstr "EasyTier 状态后端不可用：%s"
+
+msgid "Loading…"
+msgstr "加载中…"
+
+msgid "On"
+msgstr "开"
+
+msgid "Off"
+msgstr "关"
+
+msgid " (OK)"
+msgstr "（正常）"
+
+msgid " (Failed)"
+msgstr "（失败）"
+
+msgid "EasyTier status backend unavailable; unable to toggle the switch"
+msgstr "EasyTier 状态后端不可用，无法切换开关"
+
+msgid "EasyTier enabled"
+msgstr "EasyTier 已启用"
+
+msgid "EasyTier disabled"
+msgstr "EasyTier 已禁用"
+
+msgid "Operation failed"
+msgstr "操作失败"
+
+msgid "Continue"
+msgstr "继续"
+
+msgid "Continue (%ds)"
+msgstr "继续（%d 秒）"
+
+msgid "Security warning"
+msgstr "安全警告"
+
+msgid "HTTPS is not enabled and HTTP transmits data in plain text. Accessing web pages via EasyTier may leak information. Are you sure you want to continue?"
+msgstr "未启用 HTTPS，HTTP 以明文传输数据。通过 EasyTier 访问网页可能泄露信息，确定继续吗？"
+
+msgid "Failed to retrieve plaintext"
+msgstr "获取明文失败"
+
+msgid "Plaintext retrieved and filled into the form"
+msgstr "已获取明文并填入表单"
+
+msgid "Auto-assigned by DHCP"
+msgstr "由 DHCP 自动分配"
+
+msgid "Prefix"
+msgstr "前缀"
+
+msgid "DHCP (auto-assigned)"
+msgstr "DHCP（自动分配）"
+
+msgid "Network name, random generation recommended"
+msgstr "网络名称，建议随机生成"
+
+msgid "Random"
+msgstr "随机生成"
+
+msgid "Failed to generate a random network name"
+msgstr "生成随机网络名称失败"
+
+msgid "Backend did not return a random name"
+msgstr "后端未返回随机名称"
+
+msgid "Show/Hide"
+msgstr "显示/隐藏"
+
+msgid "Network password, random generation recommended"
+msgstr "网络密码，建议随机生成"
+
+msgid "Failed to generate a random network password"
+msgstr "生成随机网络密码失败"
+
+msgid "Backend did not return a random password"
+msgstr "后端未返回随机密码"
+
+msgid "Basic settings"
+msgstr "基本设置"
+
+msgid "Network name"
+msgstr "网络名称"
+
+msgid "Network password"
+msgstr "网络密码"
+
+msgid "Initial peers"
+msgstr "初始节点"
+
+msgid "e.g. node.example.com"
+msgstr "例如 node.example.com"
+
+msgid "Add initial peer"
+msgstr "添加初始节点"
+
+msgid "No initial peers"
+msgstr "无初始节点"
+
+msgid "Peers to connect to first at startup (corresponding to the [[peer]] uri in the configuration)"
+msgstr "启动时优先连接的节点（对应配置中的 [[peer]] URI）"
+
+msgid "Default 1360"
+msgstr "默认 1360"
+
+msgid "Default 1380"
+msgstr "默认 1380"
+
+msgid " (locked off on this device)"
+msgstr "（本设备已锁定关闭）"
+
+msgid "Leave empty to use the hostname"
+msgstr "留空则使用主机名"
+
+msgid "e.g. 10.0.0.0/24, press Enter to add"
+msgstr "例如 10.0.0.0/24，按回车添加"
+
+msgid "e.g. 192.168.8.8, press Enter to add"
+msgstr "例如 192.168.8.8，按回车添加"
+
+msgid "e.g. 172.16.0.0/24, press Enter to add"
+msgstr "例如 172.16.0.0/24，按回车添加"
+
+msgid "Enter a network name and press Enter to add"
+msgstr "输入网络名称后按回车添加"
+
+msgid "Leave empty for no limit"
+msgstr "留空表示不限制"
+
+msgid "Advanced settings"
+msgstr "高级设置"
+
+msgid "Feature toggles"
+msgstr "功能开关"
+
+msgid "Listen addresses"
+msgstr "监听地址"
+
+msgid "Add listen address"
+msgstr "添加监听地址"
+
+msgid "No listen addresses"
+msgstr "无监听地址"
+
+msgid "Leave empty to use the default listeners (tcp/udp 11010, wg 11011)"
+msgstr "留空则使用默认监听（tcp/udp 11010、wg 11011）"
+
+msgid "Subnet proxy CIDR"
+msgstr "子网代理 CIDR"
+
+msgid "VPN Portal"
+msgstr "VPN 门户"
+
+msgid "Enable VPN portal"
+msgstr "启用 VPN 门户"
+
+msgid "Port"
+msgstr "端口"
+
+msgid "Client CIDR/prefix + listen port; written to vpn_portal_config on save"
+msgstr "客户端 CIDR/前缀 + 监听端口；保存时写入 vpn_portal_config"
+
+msgid "TUN interface"
+msgstr "TUN 接口"
+
+msgid "Interface name"
+msgstr "接口名称"
+
+msgid "MTU"
+msgstr "MTU"
+
+msgid "Leave the interface name empty to use the default tun0; no spaces allowed. MTU range 400-1380; leave empty for an automatic value based on encryption"
+msgstr "接口名称留空则使用默认 tun0，不允许空格。MTU 范围 400-1380；留空则根据加密方式自动取值"
+
+msgid "Reception rate limit"
+msgstr "接收限速"
+
+msgid "Digits only (bps); leave empty for no limit"
+msgstr "仅数字（bps）；留空表示不限制"
+
+msgid "Network whitelist"
+msgstr "网络白名单"
+
+msgid "Enable network whitelist"
+msgstr "启用网络白名单"
+
+msgid "Multiple entries allowed; written space-separated to relay_network_whitelist on save"
+msgstr "可填多项；保存时以空格分隔写入 relay_network_whitelist"
+
+msgid "Custom routes"
+msgstr "自定义路由"
+
+msgid "Enable custom routes"
+msgstr "启用自定义路由"
+
+msgid "Multiple entries allowed; written to the routes array on save"
+msgstr "可填多项；保存时写入 routes 数组"
+
+msgid "socks5 server"
+msgstr "socks5 服务器"
+
+msgid "Enable socks5 server"
+msgstr "启用 socks5 服务器"
+
+msgid "Listen port"
+msgstr "监听端口"
+
+msgid "Written as socks5://0.0.0.0:<port> on save"
+msgstr "保存时写为 socks5://0.0.0.0:<port>"
+
+msgid "Exit nodes"
+msgstr "出口节点"
+
+msgid "Multiple entries allowed; written to the exit_nodes array on save"
+msgstr "可填多项；保存时写入 exit_nodes 数组"
+
+msgid "Mapped listeners"
+msgstr "映射监听"
+
+msgid "Add mapped listener"
+msgstr "添加映射监听"
+
+msgid "No mapped listeners"
+msgstr "无映射监听"
+
+msgid "Bind address, e.g. 0.0.0.0"
+msgstr "绑定地址，例如 0.0.0.0"
+
+msgid "Destination address, e.g. 10.126.126.1"
+msgstr "目标地址，例如 10.126.126.1"
+
+msgid "No port forwards"
+msgstr "无端口转发"
+
+msgid "Port forwards"
+msgstr "端口转发"
+
+msgid "Forward local ports to remote ports in the virtual network. For example: udp://0.0.0.0:12345/10.126.126.1:23456 forwards local UDP port 12345 to 10.126.126.1:23456 in the virtual network. Multiple entries allowed."
+msgstr "将本地端口转发到虚拟网络中的远程端口。例如 udp://0.0.0.0:12345/10.126.126.1:23456 表示把本地 UDP 12345 转发到虚拟网络中的 10.126.126.1:23456。可添加多条。"
+
+msgid "Bind address"
+msgstr "绑定地址"
+
+msgid "Bind port"
+msgstr "绑定端口"
+
+msgid "Destination address"
+msgstr "目标地址"
+
+msgid "Destination port"
+msgstr "目标端口"
+
+msgid "Action"
+msgstr "动作"
+
+msgid "Add"
+msgstr "添加"
+
+msgid "\"%s\" is not a valid IP (four numbers 0-255 separated by three dots, optionally with a /0-32 prefix)"
+msgstr "“%s”不是有效 IP（四段 0-255 数字以三个点分隔，可带 /0-32 前缀）"
+
+msgid "\"%s\" is not a valid port (a single 1-65535 value or a low-high range)"
+msgstr "“%s”不是有效端口（单个 1-65535 数值或 low-high 范围）"
+
+msgid "\"%s\" already exists"
+msgstr "“%s”已存在"
+
+msgid "Rule name"
+msgstr "规则名称"
+
+msgid "Description"
+msgstr "描述"
+
+msgid "Source IPs"
+msgstr "源 IP"
+
+msgid "Destination IPs"
+msgstr "目标 IP"
+
+msgid "Source ports"
+msgstr "源端口"
+
+msgid "Destination ports"
+msgstr "目标端口"
+
+msgid "Allow"
+msgstr "允许"
+
+msgid "Drop"
+msgstr "丢弃"
+
+msgid "Edit rule"
+msgstr "编辑规则"
+
+msgid "Add rule"
+msgstr "添加规则"
+
+msgid "Enable"
+msgstr "启用"
+
+msgid "Rules"
+msgstr "规则"
+
+msgid "Invalid IP format (four numbers 0-255 separated by three dots, optionally with a /0-32 prefix): %s"
+msgstr "IP 格式无效（四段 0-255 数字以三个点分隔，可带 /0-32 前缀）：%s"
+
+msgid "Invalid port (a single 1-65535 value or a low-high range): %s"
+msgstr "端口无效（单个 1-65535 数值或 low-high 范围）：%s"
+
+msgid "Rule %d"
+msgstr "规则 %d"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Unnamed"
+msgstr "未命名"
+
+msgid "Delete rule"
+msgstr "删除规则"
+
+msgid "Delete rule \"%s\"? This action cannot be undone."
+msgstr "删除规则“%s”？此操作无法撤销。"
+
+msgid "No rules yet. Click \"Add rule\" to create one."
+msgstr "暂无规则，点击“添加规则”创建。"
+
+msgid "Match"
+msgstr "匹配"
+
+msgid "Edit"
+msgstr "编辑"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "Type"
+msgstr "类型"
+
+msgid "Default action"
+msgstr "默认动作"
+
+msgid "Group name"
+msgstr "组名称"
+
+msgid "Secret"
+msgstr "密钥"
+
+msgid "Hide"
+msgstr "隐藏"
+
+msgid "Show"
+msgstr "显示"
+
+msgid "Groups"
+msgstr "组"
+
+msgid "Edit group"
+msgstr "编辑组"
+
+msgid "Group name cannot be empty"
+msgstr "组名称不能为空"
+
+msgid "Group name \"%s\" already exists"
+msgstr "组名称“%s”已存在"
+
+msgid "Delete group"
+msgstr "删除组"
+
+msgid "Delete group \"%s\"? This action cannot be undone."
+msgstr "删除组“%s”？此操作无法撤销。"
+
+msgid "Declared groups"
+msgstr "已声明的组"
+
+msgid "Define group identities in the network here for use in rules."
+msgstr "在此定义网络中的组身份，供规则使用。"
+
+msgid "No declared groups. Click \"Add\" to create one."
+msgstr "暂无已声明的组，点击“添加”创建。"
+
+msgid "Join group"
+msgstr "加入组"
+
+msgid "No groups available to join"
+msgstr "暂无可加入的组"
+
+msgid "Rule chains"
+msgstr "规则链"
+
+msgid "Delete rule chain"
+msgstr "删除规则链"
+
+msgid "Add rule chain"
+msgstr "添加规则链"
+
+msgid "An access control list that restricts communication between nodes."
+msgstr "限制节点之间通信的访问控制列表。"
+
+msgid "Access control (ACL)"
+msgstr "访问控制（ACL）"
+
+msgid "Restrict communication between nodes in the virtual network via rule chains, supporting inbound, outbound and forward directions."
+msgstr "通过规则链限制虚拟网络中节点之间的通信，支持入站、出站和转发方向。"
+
+msgid "Network name is required"
+msgstr "网络名称不能为空"
+
+msgid "Network password is required"
+msgstr "网络密码不能为空"
+
+msgid "Virtual IPv4 address is required when DHCP is disabled"
+msgstr "禁用 DHCP 时必须填写虚拟 IPv4 地址"
+
+msgid "Invalid virtual IPv4 address format"
+msgstr "虚拟 IPv4 地址格式无效"
+
+msgid "Reception rate limit must be digits only (bps); leave empty for no limit"
+msgstr "接收限速只能填写数字（bps）；留空表示不限制"
+
+msgid "TUN interface name cannot contain spaces"
+msgstr "TUN 接口名称不能包含空格"
+
+msgid "TUN interface MTU must be 400-1380; leave empty for an automatic value based on encryption (encrypted 1360 / unencrypted 1380)"
+msgstr "TUN 接口 MTU 必须为 400-1380；留空则根据加密方式自动取值（加密 1360 / 未加密 1380）"
+
+msgid "Invalid VPN portal client CIDR format (e.g. 10.126.126.0)"
+msgstr "VPN 门户客户端 CIDR 格式无效（例如 10.126.126.0）"
+
+msgid "VPN portal listen port cannot be empty"
+msgstr "VPN 门户监听端口不能为空"
+
+msgid "Invalid IP format (four numbers 0-255 separated by three dots): %s"
+msgstr "IP 格式无效（四段 0-255 数字以三个点分隔）：%s"
+
+msgid "Invalid route format (four numbers 0-255 separated by three dots, optionally with a /0-32 prefix): %s"
+msgstr "路由格式无效（四段 0-255 数字以三个点分隔，可带 /0-32 前缀）：%s"
+
+msgid "Network name cannot contain spaces: %s"
+msgstr "网络名称不能包含空格：%s"
+
+msgid "EasyTier virtual networking"
+msgstr "EasyTier 虚拟组网"
+
+msgid "Reload"
+msgstr "重新加载"
+
+msgid "Save configuration"
+msgstr "保存配置"
+
+msgid "Failed to save"
+msgstr "保存失败"
+
+msgid "EasyTier configuration saved"
+msgstr "EasyTier 配置已保存"
+
+msgid "Only YAML/TOML configuration files are supported (.yaml / .yml / .toml)"
+msgstr "仅支持 YAML/TOML 配置文件（.yaml / .yml / .toml）"
+
+msgid "Configuration file is empty"
+msgstr "配置文件为空"
+
+msgid "Configuration file is too large (over 60KB, limited by the ubus single-call limit)"
+msgstr "配置文件过大（超过 60KB，受 ubus 单次调用限制）"
+
+msgid "Import failed"
+msgstr "导入失败"
+
+msgid "Configuration file imported: "
+msgstr "配置文件已导入："
+
+msgid "Failed to read file"
+msgstr "读取文件失败"
+
+msgid "Import configuration"
+msgstr "导入配置"
+
+msgid "Please import a configuration file in yaml, yml or toml format"
+msgstr "请导入 yaml、yml 或 toml 格式的配置文件"
+
+msgid "Official configuration assistant"
+msgstr "官方配置助手"
+
+msgid "Leaf node"
+msgstr "叶子节点"
+
+msgid "Hub node"
+msgstr "中心节点"
+
+msgid "Moon node"
+msgstr "卫星节点"
+
+msgid "Root server"
+msgstr "根服务器"
+
+msgid "Direct"
+msgstr "直连"
+
+msgid "Relayed"
+msgstr "中继"
+
+msgid "OK"
+msgstr "正常"
+
+msgid "Access denied"
+msgstr "访问被拒绝"
+
+msgid "Network not found"
+msgstr "未找到网络"
+
+msgid "Port error"
+msgstr "端口错误"
+
+msgid "Requesting configuration"
+msgstr "正在请求配置"
+
+msgid "Denied"
+msgstr "已拒绝"
+
+msgid "Public"
+msgstr "公共"
+
+msgid "Private"
+msgstr "私有"
+
+msgid "Online"
+msgstr "在线"
+
+msgid "Offline"
+msgstr "离线"
+
+msgid "Running (autostart not enabled)"
+msgstr "运行中（未启用开机自启）"
+
+msgid "Added to autostart but the process is not running. Please check that start.sh is executable and the installation directory files are complete."
+msgstr "已加入开机自启但进程未运行，请检查 start.sh 是否可执行、安装目录文件是否完整。"
+
+msgid "Enable ZeroTier"
+msgstr "启用 ZeroTier"
+
+msgid "Node status"
+msgstr "节点状态"
+
+msgid "ZeroTier status backend unavailable: %s"
+msgstr "ZeroTier 状态后端不可用：%s"
+
+msgid "Waiting to be ready…"
+msgstr "等待就绪…"
+
+msgid "zerotier-one"
+msgstr "zerotier-one"
+
+msgid "zerotier-cli"
+msgstr "zerotier-cli"
+
+msgid "zerotier-idtool"
+msgstr "zerotier-idtool"
+
+msgid "ZeroTier status backend unavailable, cannot toggle the switch"
+msgstr "ZeroTier 状态后端不可用，无法切换开关"
+
+msgid "ZeroTier enabled"
+msgstr "ZeroTier 已启用"
+
+msgid "ZeroTier disabled"
+msgstr "ZeroTier 已禁用"
+
+msgid "Continue to enable"
+msgstr "继续启用"
+
+msgid "Continue to enable (%ds)"
+msgstr "继续启用（%d 秒）"
+
+msgid "HTTPS is not enabled, HTTP transmits data in plain text. Accessing the web page via ZeroTier may cause information leakage. Please confirm whether to continue enabling."
+msgstr "未启用 HTTPS，HTTP 以明文传输数据。通过 ZeroTier 访问网页可能泄露信息，请确认是否继续启用。"
+
+msgid "Failed to retrieve plain text"
+msgstr "获取明文失败"
+
+msgid "Key not provisioned, cannot decrypt and fill in"
+msgstr "未下发密钥，无法解密并填入"
+
+msgid "Plain text retrieved and filled in"
+msgstr "已获取明文并填入"
+
+msgid "Decryption failed"
+msgstr "解密失败"
+
+msgid "Show plain text"
+msgstr "显示明文"
+
+msgid "Restore masked display"
+msgstr "恢复脱敏显示"
+
+msgid "Invalid format (16 hexadecimal digits)"
+msgstr "格式无效（16 位十六进制字符）"
+
+msgid "Displayed masked, click the eye button on the right to view plain text; after saving it leaves the old network automatically and takes effect after restart"
+msgstr "当前脱敏显示，点击右侧眼睛按钮查看明文；保存后会自动离开旧网络并在重启后生效"
+
+msgid "Network ID is required"
+msgstr "网络 ID 不能为空"
+
+msgid "Network ID is displayed masked, please click the eye button on the right to view plain text before modifying and saving"
+msgstr "网络 ID 当前脱敏显示，请先点击右侧眼睛按钮查看明文，再修改并保存"
+
+msgid "Network ID must be 16 hexadecimal characters"
+msgstr "网络 ID 必须为 16 位十六进制字符"
+
+msgid "Key not provisioned, cannot encrypt and save"
+msgstr "未下发密钥，无法加密并保存"
+
+msgid "Encryption failed: %s"
+msgstr "加密失败：%s"
+
+msgid "Saved successfully"
+msgstr "保存成功"
+
+msgid "Network ID"
+msgstr "网络 ID"
+
+msgid "ZeroTier network ID (stored in /etc/vpn/zerotier/network)"
+msgstr "ZeroTier 网络 ID（存储于 /etc/vpn/zerotier/network）"
+
+msgid "None (ZeroTier not running or no network joined)"
+msgstr "无（ZeroTier 未运行或未加入网络）"
+
+msgid "None (ZeroTier not running)"
+msgstr "无（ZeroTier 未运行）"
+
+msgid "Runtime information"
+msgstr "运行信息"
+
+msgid "Node ID"
+msgstr "节点 ID"
+
+msgid "Version"
+msgstr "版本"
+
+msgid "Online status"
+msgstr "在线状态"
+
+msgid "Network interface information"
+msgstr "网卡信息"
+
+msgid "Joined networks"
+msgstr "已加入网络"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Network interface"
+msgstr "网络接口"
+
+msgid "Assigned addresses"
+msgstr "已分配地址"
+
+msgid "Network members"
+msgstr "网络成员"
+
+msgid "Node address"
+msgstr "节点地址"
+
+msgid "Role"
+msgstr "角色"
+
+msgid "Link"
+msgstr "链路"
+
+msgid "Last sent"
+msgstr "最近发送"
+
+msgid "Last received"
+msgstr "最近接收"
+
+msgid "Path"
+msgstr "路径"
+
+msgid "%d in total"
+msgstr "共 %d 项"
+
+msgid "ZeroTier virtual networking"
+msgstr "ZeroTier 虚拟组网"
