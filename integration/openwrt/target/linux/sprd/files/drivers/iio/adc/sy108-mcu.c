@@ -23,7 +23,14 @@
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
+#if __has_include(<linux/power/sc2730-usb-charger.h>)
 #include <linux/power/sc2730-usb-charger.h>
+#define SY108_HAS_SPRD_CHARGER 1
+#else
+/* The sy108 7.3 tree carries no SC2730 charger block: charger-type probing is
+ * compiled out and dual-sink preference falls back to PD signalling only. */
+#define SY108_HAS_SPRD_CHARGER 0
+#endif
 #include <linux/reboot.h>
 #include <linux/regmap.h>
 #include <linux/serdev.h>
@@ -1297,6 +1304,16 @@ static int sy108_role_ctrl_sync(struct sy108_mcu *mcu, u8 op, u8 arg, u8 port)
 	return 0;
 }
 
+static bool sy108_charger_is_dcp(struct sy108_mcu *mcu)
+{
+#if SY108_HAS_SPRD_CHARGER
+	return mcu->pmic && sc27xx_charger_detect(mcu->pmic) == DCP_TYPE;
+#else
+	(void)mcu;
+	return false;
+#endif
+}
+
 static void sy108_dual_sink_work(struct work_struct *work)
 {
 	struct sy108_mcu *mcu = container_of(work, struct sy108_mcu,
@@ -1305,7 +1322,6 @@ static void sy108_dual_sink_work(struct work_struct *work)
 	u8 role, state, pd;
 	u8 active, target;
 	bool a_att, b_att, a_pd, probed;
-	enum usb_charger_type chg = UNKNOWN_TYPE;
 
 	if (READ_ONCE(mcu->stopping) || READ_ONCE(mcu->in_iap))
 		return;
@@ -1331,9 +1347,7 @@ static void sy108_dual_sink_work(struct work_struct *work)
 		return;
 
 	if (active == SY108_MCU_PORT_A) {
-		if (mcu->pmic)
-			chg = sc27xx_charger_detect(mcu->pmic);
-		if (chg == DCP_TYPE || a_pd) {
+		if (sy108_charger_is_dcp(mcu) || a_pd) {
 			spin_lock_irqsave(&mcu->rx_lock, flags);
 			mcu->dual_sink_probed = true;
 			spin_unlock_irqrestore(&mcu->rx_lock, flags);
@@ -1356,9 +1370,7 @@ static void sy108_dual_sink_work(struct work_struct *work)
 		msleep(250);
 		if (READ_ONCE(mcu->stopping) || READ_ONCE(mcu->in_iap))
 			return;
-		if (mcu->pmic)
-			chg = sc27xx_charger_detect(mcu->pmic);
-		if (chg == DCP_TYPE)
+		if (sy108_charger_is_dcp(mcu))
 			sy108_role_ctrl_sync(mcu, SY108_MCU_ROLE_OP_PREFER_SINK,
 					     SY108_MCU_PORT_B,
 					     SY108_MCU_PORT_AUTO);
