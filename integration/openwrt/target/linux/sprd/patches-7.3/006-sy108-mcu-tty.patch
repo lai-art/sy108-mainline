@@ -1,0 +1,41 @@
+From: lai-art <63356534+lai-art@users.noreply.github.com>
+Subject: [PATCH] arm64: dts: sy108: drop the MCU serdev node so UART1 becomes a tty
+
+The board MCU (CS32G020) is only reachable through UART1 at 620e0000.
+While the "meig,sy108-mcu" child node exists, uart_add_one_port() registers
+that port on the board's private serial-base bus and never creates a tty
+device, so userspace ends up with no /dev/ttyS1 (the vendor image exposes
+the very same port as /dev/ttySE1 and speaks the LDROM IAP protocol on it).
+
+Removing the child node returns UART1 to the standard path: line 1 of
+sprd_serial, i.e. /dev/ttyS1, c 248 1.
+
+The consequence is deliberate: the sy108-mcu driver no longer binds, so the
+MCU's ADC channels, poweroff/sleep commands, USB role switch and event
+reporting are unavailable in this image. That is acceptable for a recovery
+build whose only job is to talk to a bricked MCU on the wire.
+
+Keep the serial1 alias so the port still enumerates as line 1.
+
+Signed-off-by: lai-art <63356534+lai-art@users.noreply.github.com>
+---
+--- a/arch/arm64/boot/dts/sprd/udx710-sy108.dtsi
++++ b/arch/arm64/boot/dts/sprd/udx710-sy108.dtsi
+@@ -832,17 +832,11 @@
+ &{/aliases} {
+ 	serial1 = "/soc/aon-bus/serial@620e0000";
+ };
+ &{/soc/aon-bus/serial@620e0000} {
+ 	status = "okay";
+-	board_mcu: mcu {
+-		compatible = "meig,sy108-mcu";
+-		rst-mcu-gpios = <&gpio 70 0>;
+-		wkup-mcu-gpios = <&gpio 71 0>;
+-		#io-channel-cells = <1>;
+-	};
+ };
+ 
+ /* Keep the existing SP-AHB clock selection at board scope. */
+ &sp_ahb_gate {
+ 	status = "okay";
+ };
