@@ -242,9 +242,13 @@ static int core_health(struct runtime *r)
 		return ret;
 	if (strcmp(text, "running\n"))
 		return -EHOSTDOWN;
-	/* The board event endpoint is a required live kernel dependency. Sensor
-	 * values, temperature sampling and USB attachment are not health gates.
+	/* Sensor values, temperature sampling and USB attachment are not health
+	 * gates. The board event endpoint is optional since the recovery/CPU-side
+	 * image may expose UART1 as a plain tty for the vendor IAP channel, in which
+	 * case no serdev client exists and board events are simply unavailable.
 	 */
+	if (!*r->board)
+		return 0;
 	if ((ret = read_text(r->board, text, sizeof(text))))
 		return ret;
 	return 0;
@@ -545,6 +549,11 @@ static int board_event(struct runtime *r)
 
 	if (r->closing)
 		return 0;
+	/* No serdev client: the MCU is not managed by this kernel image (UART1 is
+	 * a plain tty). There is nothing to poll and nothing to act on.
+	 */
+	if (!*r->board)
+		return 0;
 	if ((ret = read_text(r->board, text, sizeof(text))))
 		return ret;
 	if (!strcmp(text, "none\n"))
@@ -812,7 +821,15 @@ static int discover(struct runtime *r)
 		 "/sys/bus/platform/drivers/udx710-pmsys/*/remoteproc/remoteproc*/state", r->pmsys,
 		 sizeof(r->pmsys))))
 		return ret;
-	return unique_path("/sys/bus/serial/drivers/sy108-mcu/*/event", r->board, sizeof(r->board));
+	/* Optional: an image that exposes UART1 as a plain tty (vendor IAP channel)
+	 * has no sy108-mcu serdev client at all. Board events, poweroff requests and
+	 * ADC values are then unavailable; that must not block discovery, boot
+	 * acceptance or the PMIC watchdog feed.
+	 */
+	if (unique_path("/sys/bus/serial/drivers/sy108-mcu/*/event", r->board,
+			sizeof(r->board)))
+		r->board[0] = 0;
+	return 0;
 }
 
 static int run_owner(void)
