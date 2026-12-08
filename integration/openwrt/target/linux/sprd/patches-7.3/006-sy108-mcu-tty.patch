@@ -21,7 +21,7 @@ Signed-off-by: lai-art <63356534+lai-art@users.noreply.github.com>
 ---
 --- a/arch/arm64/boot/dts/sprd/udx710-sy108.dtsi
 +++ b/arch/arm64/boot/dts/sprd/udx710-sy108.dtsi
-@@ -832,17 +832,11 @@
+@@ -834,17 +834,11 @@
  &{/aliases} {
  	serial1 = "/soc/aon-bus/serial@620e0000";
  };
