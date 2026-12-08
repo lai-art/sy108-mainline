@@ -1,0 +1,11 @@
+# 内核补丁与构建输入必须始终保持 LF。
+# 仓库启用 core.autocrlf=true 时, 若不显式声明, 补丁会在检出时被转成 CRLF,
+# 导致 Linux 侧 patch 应用整行匹配失败。
+*.patch text eol=lf
+*.diff  text eol=lf
+*.dts   text eol=lf
+*.dtsi  text eol=lf
+*.sh    text eol=lf
+*.py    text eol=lf
+Makefile text eol=lf
+*.mk    text eol=lf
