@@ -157,6 +157,10 @@ CONFIG_IPV6_MROUTE=y
 CONFIG_NETFILTER=y
 # CONFIG_NETFILTER_EGRESS is not set
 CONFIG_NF_CONNTRACK=y
+# 首页「活动连接」读 /proc/net/nf_conntrack（udx_home.uc 的 _conns()）。
+# 只编 NF_CONNTRACK=y 不会有这个文件，没有 PROCFS 导出时那张卡片恒为
+# 「0 条 / 暂无外部连接」，TOP5 也永远空着。开这个符号即可，用户态不用改。
+CONFIG_NF_CONNTRACK_PROCFS=y
 CONFIG_NF_LOG_SYSLOG=y
 CONFIG_NF_CONNTRACK_MARK=y
 CONFIG_NF_CONNTRACK_ZONES=y
