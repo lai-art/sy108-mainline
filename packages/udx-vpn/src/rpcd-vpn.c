@@ -447,24 +447,24 @@ static int vpn_key(unsigned char key[32])
 	}
 	if (RAND_bytes(cached, 32) != 1) {
 		pthread_mutex_unlock(&key_lock);
-		return errorf("Random key generation failed");
+		return errorf("随机密钥生成失败");
 	}
 	if (mkdir(VPN_KEY_DIR, 0755) && errno != EEXIST) {
 		pthread_mutex_unlock(&key_lock);
-		return errorf("mkdir %s: %s", VPN_KEY_DIR, strerror(errno));
+		return errorf("创建目录 %s 失败: %s", VPN_KEY_DIR, strerror(errno));
 	}
 	char hex[65];
 	hex_text(cached, 32, hex);
 	int fd = open(VPN_KEY_FILE, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
 	if (fd < 0) {
 		pthread_mutex_unlock(&key_lock);
-		return errorf("Cannot persist vpn secret key");
+		return errorf("无法保存 VPN 密钥");
 	}
 	ssize_t written = write(fd, hex, 64);
 	close(fd);
 	pthread_mutex_unlock(&key_lock);
 	if (written != 64)
-		return errorf("Cannot persist vpn secret key");
+		return errorf("无法保存 VPN 密钥");
 	have = true;
 	memcpy(key, cached, 32);
 	return 0;
@@ -478,7 +478,7 @@ static int cbc_crypt(const unsigned char key[32], unsigned char iv[16],
 	EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
 	int update = 0, final = 0, ok = 0, step = 0;
 	if (!ctx)
-		return errorf("Cipher context allocation failed");
+		return errorf("密码上下文分配失败");
 	if (encrypt)
 		ok = ((step = 1), RAND_bytes(iv, 16) == 1) &&
 		     ((step = 2), EVP_EncryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, key, iv) == 1) &&
@@ -490,7 +490,7 @@ static int cbc_crypt(const unsigned char key[32], unsigned char iv[16],
 		     ((step = 3), EVP_DecryptFinal_ex(ctx, out + update, &final) == 1);
 	EVP_CIPHER_CTX_free(ctx);
 	if (!ok)
-		return errorf("CBC %s failed at step %d", encrypt ? "encrypt" : "decrypt",
+		return errorf("CBC %s 在第 %d 步失败", encrypt ? "加密" : "解密",
 			      step);
 	*outlen = (size_t)(update + final);
 	return 0;
@@ -506,7 +506,7 @@ static char *vpn_seal(const char *plain)
 	unsigned char *data = malloc(length + 16);
 	if (!data) {
 		memset(key, 0, sizeof(key));
-		errorf("Out of memory");
+		errorf("内存不足");
 		return NULL;
 	}
 	size_t clen = 0;
@@ -520,7 +520,7 @@ static char *vpn_seal(const char *plain)
 	char *out = malloc(3 + 32 + 1 + clen * 2 + 1);
 	if (!out) {
 		free(data);
-		errorf("Out of memory");
+		errorf("内存不足");
 		return NULL;
 	}
 	memcpy(out, "v1:", 3);
@@ -586,7 +586,7 @@ static char *vpn_open(const char *blob)
 		return (char *)data;
 	}
 invalid:
-	errorf("Invalid network id ciphertext");
+	errorf("无效的网络 ID 密文");
 	return NULL;
 }
 
@@ -597,7 +597,7 @@ static int write_network_file(const char *id)
 {
 	int fd = open(ZT_NETWORK_FILE, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 	if (fd < 0)
-		return errorf("Cannot write %s: %s", ZT_NETWORK_FILE, strerror(errno));
+		return errorf("无法写入 %s: %s", ZT_NETWORK_FILE, strerror(errno));
 	fchmod(fd, 0644);
 	size_t n = strlen(id);
 	ssize_t written = write(fd, id, n);
@@ -605,7 +605,7 @@ static int write_network_file(const char *id)
 		written = write(fd, "\n", 1);
 	close(fd);
 	if (written != 1)
-		return errorf("Cannot write %s", ZT_NETWORK_FILE);
+		return errorf("无法写入 %s", ZT_NETWORK_FILE);
 	return 0;
 }
 
@@ -816,7 +816,7 @@ static J *zerotier_switch(J *args)
 {
 	bool on;
 	if (!bool_arg(args, "enabled", &on))
-		return rejected("Invalid enabled value");
+		return rejected("无效的启用值");
 	if (on && !file_nwid(ZT_NETWORK_FILE))
 		return rejected("网络 ID 未配置，无法启动");
 	/* 清残留 port 文件：它重新出现才代表本次 daemon 控制面就绪 */
@@ -882,7 +882,7 @@ static J *zerotier_save(J *args)
 		/* 明文入参（LuCI 前端契约） */
 		plain = strdup(blob);
 		if (!plain) {
-			errorf("Out of memory");
+			errorf("内存不足");
 			return NULL;
 		}
 		trim(plain);
@@ -2980,7 +2980,7 @@ static J *dispatch(const char *method, J *args)
 	}
 	json_object_put(methods);
 	if (!valid) {
-		errorf("Unknown method or fields");
+		errorf("未知的方法或字段");
 		return NULL;
 	}
 	if (!strcmp(method, "zerotier_status"))
@@ -3028,23 +3028,23 @@ int main(int argc, char **argv)
 	size_t n = fread(input, 1, sizeof(input), stdin);
 	J *args = NULL, *result = NULL;
 	if (n > 262144)
-		errorf("Request too large");
+		errorf("请求过大");
 	else if (ferror(stdin))
-		errorf("Request read failed");
+		errorf("请求读取失败");
 	else {
 		args = parse_json_len(n ? input : "{}", n ? n : 2);
 		if (!args && !vpn_error[0])
-			errorf("Invalid JSON request");
+			errorf("无效的 JSON 请求");
 		if (args) {
 			if (!json_object_is_type(args, json_type_object))
-				errorf("Expected object");
+				errorf("应为对象类型");
 			else {
 				J *session = NULL;
 				bool has = json_object_object_get_ex(args,
 								     "ubus_rpc_session",
 								     &session);
 				if (has && !hex_string(jstr(args, "ubus_rpc_session"), 32))
-					errorf("Invalid RPC session metadata");
+					errorf("无效的 RPC 会话元数据");
 				else {
 					if (has)
 						json_object_object_del(args,
