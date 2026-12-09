@@ -415,7 +415,7 @@ return view.extend({
             return r.device;
         }, false);
 
-        var profile = s.option(form.ListValue, 'profile', _('USB mode'));
+        var profile = s.option(form.ListValue, 'profile', 'USB 网卡类型');
         profile.value('ncm', _('NCM hardware acceleration'));
         profile.value('ncm-software', _('NCM software mode'));
         profile.value('rndis', _('RNDIS hardware acceleration'));
@@ -425,17 +425,87 @@ return view.extend({
         var apply = s.option(form.Button, '_apply', _('Apply USB configuration'));
         apply.inputtitle = _('Apply');
         apply.inputstyle = 'apply';
-        apply.description = _('Changing USB mode restarts the device. Changing ACM reconnects USB.');
+        apply.description = '切换 USB 网卡类型会重启设备；切换 ACM 会重新连接 USB。';
         apply.onclick = function() {
             return udx.notify(function() {
                 return udx.usb(profile.formvalue('main'), acm.formvalue('main') === '1');
             });
         };
-        var usb = udx.table(_('USB status'), [
+        /* 「USB 模式」在这页原来指 NCM/RNDIS/ECM，容易和「USB Device / USB Host」
+         * 混为一谈，因此改叫「USB 网卡类型」；角色与链路单独列出来。 */
+        var USB_SPEED_ZH = {
+            'low-speed' : 'USB 1.0 (1.5 Mbps)',
+            'full-speed' : 'USB 1.1 (12 Mbps)',
+            'high-speed' : 'USB 2.0 (480 Mbps)',
+            'super-speed' : 'USB 3.0 (5000 Mbps)',
+            'super-speed-plus' : 'USB 3.1 (10000 Mbps)'
+        };
+        var USB_PROFILE_ZH = {
+            'ncm' : 'NCM 网卡',
+            'ncm-software' : 'NCM 网卡(软件)',
+            'rndis' : 'RNDIS 网卡',
+            'rndis-software' : 'RNDIS 网卡(软件)',
+            'ecm' : 'ECM 网卡'
+        };
+        var USB_STATE_ZH = {
+            'not attached' : '未连接',
+            'attached' : '已接入',
+            'powered' : '枚举中',
+            'default' : '枚举中',
+            'addressed' : '枚举中',
+            'configured' : '已连接',
+            'suspended' : '已挂起'
+        };
+        function usbRole(d) {
+            var u = d.usb || {};
+            if (u.role === 'host' || u.role === 'device')
+                return u.role;
+            return (u.udc || u.state) ? 'device' : null;
+        }
+        function usbPeer(d) {
+            var p = (d.usb || {}).peer;
+            if (!p)
+                return null;
+            return p.name || p.product ||
+                   (p.vid && p.pid ? String(p.vid) + ':' + String(p.pid) : null);
+        }
+        var usb = udx.table('USB 状态', [
             [
-                _('Mode'),
+                'USB 角色',
                 function(d) {
-                    return (d.usb || {}).profile;
+                    var r = usbRole(d);
+                    /* 与数据看板同一套词：USB Device / USB Host（用户 2026-12-09 要求统一） */
+                    return r === 'host' ? 'USB Host'
+                           : r === 'device' ? 'USB Device' : null;
+                }
+            ],
+            [
+                'USB 链路',
+                function(d) {
+                    var u = d.usb || {};
+                    if (usbRole(d) === 'host')
+                        return usbPeer(d) ? (USB_SPEED_ZH[u.peer.speed] || null) : null;
+                    if (u.state !== 'configured' || !u.speed)
+                        return '未连接';
+                    return USB_SPEED_ZH[u.speed] || u.speed;
+                }
+            ],
+            [
+                'USB 对端',
+                function(d) {
+                    var u = d.usb || {};
+                    if (usbRole(d) !== 'host')
+                        return usbPeer(d) || null;
+                    return [ usbPeer(d), u.peer && u.peer.driver,
+                             (u.peer && u.peer.link_mbps) ? (u.peer.link_mbps + ' Mbps 链路') : null ]
+                        .filter(Boolean).join(' · ') || null;
+                }
+            ],
+            [
+                'USB 网卡类型',
+                function(d) {
+                    var p = (d.usb || {}).profile;
+                    return p ? (USB_PROFILE_ZH[p] || p) : null;
                 }
             ],
             [
@@ -454,13 +524,15 @@ return view.extend({
             [
                 _('Connection'),
                 function(d) {
-                    return (d.usb || {}).state;
+                    var st = (d.usb || {}).state;
+                    return st ? (USB_STATE_ZH[st] || st) : null;
                 }
             ],
             [
                 _('Speed'),
                 function(d) {
-                    return (d.usb || {}).speed;
+                    var s2 = (d.usb || {}).speed;
+                    return s2 ? (USB_SPEED_ZH[s2] || s2) : null;
                 }
             ],
             [

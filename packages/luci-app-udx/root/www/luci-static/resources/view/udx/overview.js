@@ -40,15 +40,129 @@ var USB_MODE = {
     'rndis-software' : 'RNDIS 网卡(软件)',
     'ecm' : 'ECM 网卡'
 };
-function usbSpeedText(usb) {
-    if (!usb || usb.state !== 'configured' || !usb.speed)
+/* USB 角色：Device(gadget，插电脑) / Host(OTG，接网卡、U 盘)。
+ * 后端现在只有 UDC 这一套字段，没有 role 时按「有 UDC 就是 Device」推断；
+ * 以后 OTG 切 host，udx status 补 usb.role / usb.peer 即可直接用上。
+ * 看板那一格用英文 Device/Host（用户 2026-12-09 要求），这是 USB 规范里的
+ * 原词，比「设备模式」短，也不会跟整机工作模式混。 */
+var USB_ROLE = {device : 'USB Device', host : 'USB Host'};
+var USB_STATE = {
+    'not attached' : '未连接',
+    'attached' : '已接入',
+    'powered' : '枚举中',
+    'default' : '枚举中',
+    'addressed' : '枚举中',
+    'configured' : '已连接',
+    'suspended' : '已挂起'
+};
+function usbRoleOf(usb) {
+    if (!usb)
         return null;
-    var m = USB_SPEED[usb.speed];
-    var text = m ? (m.mbps + ' Mbps · ' + m.ver) : String(usb.speed);
-    /* 模式跟着一起显示：NCM / RNDIS / ECM 决定主机把它认成哪种网卡 */
+    if (usb.role === 'host' || usb.role === 'device')
+        return usb.role;
+    if (usb.udc || usb.state)
+        return 'device';
+    return null;
+}
+function usbPeerName(peer) {
+    if (!peer)
+        return null;
+    return peer.name || peer.product ||
+           (peer.vid && peer.pid ? String(peer.vid) + ':' + String(peer.pid) : null);
+}
+/* 看板这格：名称槽「USB 模式」，数值槽一行写全 角色 · 链路 · 网卡类型，
+ * 例如 Device · USB 3.0 · NCM。用户 2026-12-09 定的口径；RNDIS/ECM 时
+ * 第三段自动换成对应名字（ncm-software / rndis-software 标「软」）。
+ * 保持两行结构和旁边六格一致，才不会出现上一版那种对不齐。 */
+var USB_PROFILE_SHORT = {
+    'ncm' : 'NCM',
+    'ncm-software' : 'NCM(软)',
+    'rndis' : 'RNDIS',
+    'rndis-software' : 'RNDIS(软)',
+    'ecm' : 'ECM'
+};
+function usbCell(usb) {
+    var role = usbRoleOf(usb), link, tone = null;
+    if (!role)
+        return {link : '未启用', tone : null};
+    if (role === 'host') {
+        var peer = usbPeerName(usb.peer);
+        var ps = usb.peer && usb.peer.speed && USB_SPEED[usb.peer.speed]
+                     ? USB_SPEED[usb.peer.speed].ver : null;
+        link = [ 'Host', ps || (peer ? null : '未接入'), peer ].filter(Boolean).join(' · ');
+        tone = peer ? 'ok' : null;
+        return {link : link, tone : tone};
+    }
+    var m = usb.speed ? USB_SPEED[usb.speed] : null;
+    var bits = [ 'Device' ];
+    if (usb.state === 'configured' && m) {
+        bits.push(m.ver);
+        tone = 'ok';
+    }
+    else {
+        bits.push('未连接');
+    }
     if (usb.profile)
-        text += ' · ' + (USB_MODE[usb.profile] || usb.profile);
-    return text;
+        bits.push(USB_PROFILE_SHORT[usb.profile] || usb.profile);
+    return {link : bits.join(' · '), tone : tone};
+}
+/* 控制器能力上限：SY108 的 dwc3 是 super-speed（USB 3.0）。后端以后若给
+ * usb.maximum_speed 就用它，没给就按这颗 SoC 的固定能力算。 */
+var USB_MAX_SPEED = 'super-speed';
+var USB_VER_RANK = {
+    'USB 1.0' : 1,
+    'USB 1.1' : 2,
+    'USB 2.0' : 3,
+    'USB 3.0' : 4,
+    'USB 3.1' : 5
+};
+/* HOST 侧对端明细：product 字符串经常是空的，回退 VID:PID；
+ * 网卡再补驱动名与实际 link speed（1000M/100M 比 "USB 3.0" 更能定位问题）。 */
+function usbPeerDetail(peer) {
+    if (!peer)
+        return null;
+    var bits = [];
+    var name = usbPeerName(peer);
+    if (name)
+        bits.push(name);
+    if (peer.vid && peer.pid)
+        bits.push(String(peer.vid) + ':' + String(peer.pid));
+    if (peer.driver)
+        bits.push(peer.driver);
+    if (peer.speed && USB_SPEED[peer.speed])
+        bits.push(USB_SPEED[peer.speed].ver);
+    if (peer.link_mbps)
+        bits.push(peer.link_mbps + ' Mbps 链路');
+    return bits.length ? bits.join(' · ') : null;
+}
+/* 鼠标悬停看明细：状态、协商带宽、网卡类型、UDC 名 */
+function usbModeTitle(usb) {
+    if (!usb)
+        return '';
+    var role = usbRoleOf(usb);
+    var parts = [USB_ROLE[role] || '未知'];
+    var st = USB_STATE[usb.state];
+    if (st)
+        parts.push(st);
+    var m = usb.speed ? USB_SPEED[usb.speed] : null;
+    if (usb.state === 'configured' && usb.speed)
+        parts.push(m ? (m.mbps + ' Mbps ' + m.ver) : String(usb.speed));
+    if (usb.profile)
+        parts.push(USB_MODE[usb.profile] || usb.profile);
+    var peer = usbPeerDetail(usb.peer);
+    if (peer)
+        parts.push(peer);
+    var text = parts.join(' · ');
+    if (usb.udc)
+        text += '\nUDC ' + usb.udc;
+    /* 硬件是 3.0、只协商到 2.0/1.1：基本是线或电脑口的问题，直接说出来 */
+    var cap = USB_SPEED[usb.maximum_speed || USB_MAX_SPEED];
+    if (role === 'device' && usb.state === 'configured' && m && cap &&
+        (USB_VER_RANK[m.ver] || 0) < (USB_VER_RANK[cap.ver] || 0))
+        text += '\n协商速率低于控制器上限（' + cap.ver + '），建议换 3.0 线或换电脑上的 3.0 口';
+    if (role === 'host')
+        text += '\nHOST 模式下 br-usb 管理口不可用，改用 Wi-Fi 或串口登录';
+    return text + '\n点击进入「硬件 → USB」修改 USB 网卡类型';
 }
 
 /* 磁盘卡的排序与命名。删归属网络那段代码时误删过这两个常量，
@@ -316,7 +430,7 @@ return view.extend({
         /* 只留「会话时长」：设备运行时间与会话时长在未断线时几乎相同
            （开机 20 余秒即联网，此后一直连着），首页也已有「运行时间」磁贴。 */
         var ringSession = udx.row('会话时长');
-        var ringUsb = udx.row('USB');
+        var ringUsb = udx.row('USB 模式');
         var metricStrip2 = E('div', {class : 'udx-hub-strip udx-hub-strip-2'},
             [ ringIp4.node, ringIp6.node, ringDns.node, ringLat4.node, ringLat6.node,
               ringSession.node, ringUsb.node ]);
@@ -690,11 +804,11 @@ return view.extend({
             ringLat6.set(l6.text, l6.tone);
             ringLat6.node.title = l6.reason || '';
             ringSession.set(udx.durationText(sessionUptime(d)));
-            var usbText = usbSpeedText(d.usb);
-            ringUsb.set(usbText || '未连接', usbText ? 'ok' : null);
+            var usbState = usbCell(d.usb);
+            ringUsb.set(usbState.link, usbState.tone);
             /* 整格可点：跳到「硬件 → USB」改模式 */
             ringUsb.node.classList.add('udx-kv-link');
-            ringUsb.node.title = '点击进入「硬件 → USB」修改 USB 模式';
+            ringUsb.node.title = usbModeTitle(d.usb);
             ringUsb.node.onclick = function() {
                 window.location.href = L.url('admin/udx/hardware') + '?tab=usb';
             };
