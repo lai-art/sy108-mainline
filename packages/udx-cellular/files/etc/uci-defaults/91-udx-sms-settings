@@ -1,0 +1,11 @@
+#!/bin/sh
+# SMS 存储设置迁移：store_to_device 默认开启；direct_receive 已废弃（接收模式固定为 2）
+if ! uci -q get udx-cellular.sms >/dev/null; then
+	uci set udx-cellular.sms=sms
+fi
+if [ -z "$(uci -q get udx-cellular.sms.store_to_device)" ]; then
+	uci set udx-cellular.sms.store_to_device='1'
+fi
+uci -q delete udx-cellular.sms.direct_receive
+uci commit udx-cellular
+exit 0

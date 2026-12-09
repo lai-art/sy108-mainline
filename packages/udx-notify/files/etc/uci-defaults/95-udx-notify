@@ -1,0 +1,4 @@
+#!/bin/sh
+# 首次安装/升级后启用 ws 通知守护（voice 页与全局来电条依赖 8700 端口）
+[ "$PKG_UPGRADE" = 1 ] || /etc/init.d/udx-notify enable
+exit 0

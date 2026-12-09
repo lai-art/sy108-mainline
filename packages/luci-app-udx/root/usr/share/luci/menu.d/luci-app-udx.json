@@ -63,6 +63,19 @@
    ]
   }
  },
+ "admin/udx/voice": {
+  "title": "Voice call",
+  "order": 45,
+  "action": {
+   "type": "view",
+   "path": "udx/voice"
+  },
+  "depends": {
+   "acl": [
+    "luci-app-udx"
+   ]
+  }
+ },
  "admin/udx/hardware": {
   "title": "Hardware",
   "order": 50,

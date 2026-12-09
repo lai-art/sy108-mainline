@@ -1,0 +1,2 @@
+config main 'notify'
+ option port '8700'

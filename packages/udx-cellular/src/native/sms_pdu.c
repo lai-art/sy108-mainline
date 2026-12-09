@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <syslog.h>
 
 static const uint16_t gsm[128] = {
     '@',   0xa3, '$',  0xa5,  0xe8, 0xe9,  0xf9,  0xec,	 0xf2,	0xc7,  '\n',  0xd8,  0xf8,
@@ -520,6 +521,80 @@ bad:
 	return NULL;
 }
 
+/* UDX710 CMGW 写入器对 SUBMIT 记录重编码出损坏头部（2026-11-25 实测：
+ * MR=DA 长度、DA 错位，但 UD 区自 TPDU 偏移 12 起原样保留、UDH 完好、
+ * 尾部可能跟堆垃圾）。标准解码失败且 MTI=SUBMIT 时按损坏布局抢修：
+ * 优先在头部 20 字节内扫描 05 00 03 连接 UDH 定位 UD，否则取偏移 12；
+ * 按 UCS2 解码至 U+0000 对（堆垃圾截断）或结尾；UDH 存在则填 concat。
+ * 返回行（kind=submitted）或 NULL。 */
+static J *sms_salvage_submit(const char *hex)
+{
+	unsigned char b[512];
+	int size = unhex(hex, b);
+	if (size < 0)
+		return NULL;
+	size_t total = (size_t)size, off = 1u + b[0];
+	if (off + 13 > total || (b[off] & 3) != 1)
+		return NULL;
+	size_t ud = 0, ref = 0, parts = 0, part = 0;
+	for (size_t i = off + 2; i + 6 <= total && i < off + 20; i++)
+		if (b[i] == 5 && b[i + 1] == 0 && b[i + 2] == 3) {
+			ud = i + 6;
+			ref = b[i + 3];
+			parts = b[i + 4];
+			part = b[i + 5];
+			break;
+		}
+	if (!ud)
+		ud = off + 12;
+	if (ud + 1 >= total)
+		return NULL;
+	char *text = malloc(total - ud + 4);
+	J *row = json_object_new_object();
+	if (!text || !row) {
+		free(text);
+		json_object_put(row);
+		return NULL;
+	}
+	size_t used = 0, good = 0;
+	for (size_t i = ud; i + 1 < total; i += 2) {
+		uint32_t c = ((uint32_t)b[i] << 8) | b[i + 1];
+		if (!c)
+			break;
+		if (c >= 0xd800 && c <= 0xdbff && total - i >= 4) {
+			uint32_t low = ((uint32_t)b[i + 2] << 8) | b[i + 3];
+			if (low >= 0xdc00 && low <= 0xdfff) {
+				c = 0x10000 + ((c - 0xd800) << 10) + low - 0xdc00;
+				i += 2;
+			} else
+				c = 0xfffd;
+		} else if (c >= 0xd800 && c <= 0xdfff)
+			c = 0xfffd;
+		used += put_utf8(text + used, c);
+		/* 写入器尾部堆垃圾（Kangxi 部首区/替换符/控制符）不并入有效文本，
+		 * 只记住最后一个正常字符的截断点 */
+		if (c > 0x1f && (c < 0x2f00 || c > 0x2fff) && c != 0xfffd)
+			good = used;
+	}
+	used = good;
+	if (!used) {
+		free(text);
+		json_object_put(row);
+		return NULL;
+	}
+	json_object_object_add(row, "text", json_object_new_string_len(text, (int)used));
+	free(text);
+	string(row, "kind", "submitted");
+	if (ref) {
+		J *concat = json_object_new_object();
+		integer(concat, "reference", ref);
+		integer(concat, "total", parts);
+		integer(concat, "part", part);
+		json_object_object_add(row, "concat", concat);
+	}
+	return row;
+}
+
 J *sms_list(const char *raw)
 {
 	if (!at_complete(raw)) {
@@ -540,15 +615,27 @@ J *sms_list(const char *raw)
 		int consumed = 0;
 		if (sscanf(line + 6, " %u , %u ,%n", &index, &status, &consumed) != 2 ||
 		    !consumed || !strchr(line + 6 + consumed, ',') || index < 1 || index > 65535 ||
-		    status > 3)
-			goto bad;
+		    status > 3) {
+			/* 单行异常不拖垮整表（SIM 残缺记录实测存在） */
+			syslog(LOG_WARNING, "udx-cellular unparseable +CMGL header: %.40s", line);
+			continue;
+		}
+		bool dup = false;
 		for (size_t i = 0; i < json_object_array_length(out); i++)
 			if (json_object_get_int(get(json_object_array_get_idx(out, i), "index")) ==
-			    (int)index)
-				goto bad;
+			    (int)index) {
+				dup = true;
+				break;
+			}
+		if (dup) {
+			syslog(LOG_WARNING, "udx-cellular duplicate +CMGL index %u", index);
+			continue;
+		}
 		char *pdu = strtok_r(NULL, "\r\n", &save);
-		if (!pdu)
-			goto bad;
+		if (!pdu) {
+			syslog(LOG_WARNING, "udx-cellular +CMGL %u missing PDU line", index);
+			continue;
+		}
 		while (isspace((unsigned char)*pdu))
 			pdu++;
 		size_t n = strlen(pdu);
@@ -556,7 +643,14 @@ J *sms_list(const char *raw)
 			pdu[--n] = 0;
 		J *row = sms_decode(pdu);
 		if (!row)
-			goto bad;
+			row = sms_salvage_submit(pdu);
+		if (!row) {
+			/* 解码失败造 unknown 兜底行：保留 index/sha 供展示与删除 */
+			row = json_object_new_object();
+			string(row, "kind", "unknown");
+			string(row, "decode_error", "Undecodable TPDU");
+			syslog(LOG_WARNING, "udx-cellular +CMGL %u undecodable TPDU", index);
+		}
 		integer(row, "index", index);
 		integer(row, "status", status);
 		string(row, "raw_pdu", pdu);
@@ -564,9 +658,4 @@ J *sms_list(const char *raw)
 	}
 	free(copy);
 	return out;
-bad:
-	free(copy);
-	json_object_put(out);
-	errorf(CELL_INVALID, "Invalid or duplicate SMS listing row");
-	return NULL;
 }

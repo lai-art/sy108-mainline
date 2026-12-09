@@ -17,7 +17,17 @@
      "sms_status",
      "sms_history_status",
      "apn_status",
-     "sms_receipt"
+     "sms_receipt",
+     "sms_page",
+     "sms_stats",
+     "voice_status",
+     "voice_loc",
+     "voice_settings",
+     "voice_contacts",
+     "voice_calllog",
+     "voice_recordings",
+     "voice_recording_read",
+     "voice_keyinfo"
     ],
     "network.interface.wan": [
      "status"
@@ -112,7 +122,16 @@
      "sms_settings",
      "max_count",
      "id",
-     "unlock"
+     "unlock",
+     "voice_dial",
+     "voice_answer",
+     "voice_dtmf",
+     "voice_hangup",
+     "voice_settings_save",
+     "voice_contacts_save",
+     "voice_calllog_clear",
+     "voice_calllog_delete",
+     "voice_recording_delete"
     ],
     "udx.speedtest": [
      "start",

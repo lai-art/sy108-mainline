@@ -218,6 +218,7 @@ static int read_notifications(struct transport *t, char *line)
 						      "Too many asynchronous mode completions");
 				json_object_array_add(t->mode_events, json_object_new_string(line));
 			}
+			voice_hook_line(line);
 		}
 	}
 	return 0;

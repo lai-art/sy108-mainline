@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "cellular.h"
+#include "mail.h"
 #include <ctype.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -26,8 +28,11 @@ static J *load(void)
 	const char *const names[] = {"inbox", "sent"};
 	if (!data)
 		return NULL;
-	if (!keys(data, names, 2) || !json_object_is_type(get(data, "inbox"), json_type_array) ||
-	    !json_object_is_type(get(data, "sent"), json_type_array)) {
+	/* "contacts"（号码到联系人的映射）为可选扩展，供联系人搜索使用。 */
+	if (!json_object_is_type(get(data, "inbox"), json_type_array) ||
+	    !json_object_is_type(get(data, "sent"), json_type_array) ||
+	    (get(data, "contacts") &&
+	     !json_object_is_type(get(data, "contacts"), json_type_object))) {
 		json_object_put(data);
 		errorf(CELL_INVALID, "Invalid SMS history file");
 		return NULL;
@@ -48,15 +53,16 @@ static J *load(void)
 
 int sms_settings_validate(J *value)
 {
-	const char *const names[] = {"max_count", "max_sent_count", "direct_receive"};
+	const char *const names[] = {"store_to_device", "max_count", "max_sent_count"};
 	if (!keys(value, names, 3) ||
+	    !json_object_is_type(get(value, "store_to_device"), json_type_boolean) ||
 	    !json_object_is_type(get(value, "max_count"), json_type_int) ||
-	    !json_object_is_type(get(value, "max_sent_count"), json_type_int) ||
-	    !json_object_is_type(get(value, "direct_receive"), json_type_boolean))
+	    !json_object_is_type(get(value, "max_sent_count"), json_type_int))
 		return errorf(CELL_INVALID, "Invalid SMS settings");
 	int64_t in = json_object_get_int64(get(value, "max_count")),
 		sent = json_object_get_int64(get(value, "max_sent_count"));
-	if (in < 10 || in > 150 || sent < 1 || sent > 50)
+	/* 0 表示不限制（仅在存储空间耗尽时停止写入） */
+	if ((in && (in < 10 || in > 500)) || (sent && (sent < 1 || sent > 500)))
 		return errorf(CELL_INVALID, "Invalid SMS history limits");
 	return 0;
 }
@@ -69,17 +75,22 @@ J *sms_configuration(void)
 	J *row = get(sections, "sms"), *value = json_object_new_object();
 	int64_t in = 50, sent = 10;
 	const char *s = str(row, "max_count");
-	if (s && !integer_text(s, 10, 150, &in))
+	if (s && !text_equal(s, "0") && (!*s || !integer_text(s, 10, 500, &in)))
 		goto fail;
+	if (s && text_equal(s, "0"))
+		in = 0;
 	s = str(row, "max_sent_count");
-	if (s && !integer_text(s, 1, 50, &sent))
+	if (s && !text_equal(s, "0") && (!*s || !integer_text(s, 1, 500, &sent)))
 		goto fail;
-	const char *d = str(row, "direct_receive");
+	if (s && text_equal(s, "0"))
+		sent = 0;
+	const char *d = str(row, "store_to_device");
 	if (d && strcmp(d, "0") && strcmp(d, "1"))
 		goto fail;
+	/* 默认存储到设备；旧的 direct_receive 选项已废弃（接收模式固定为 mode 2） */
+	boolean(value, "store_to_device", !d || text_equal(d, "1"));
 	integer(value, "max_count", in);
 	integer(value, "max_sent_count", sent);
-	boolean(value, "direct_receive", text_equal(d, "1"));
 	json_object_put(sections);
 	return value;
 fail:
@@ -89,6 +100,64 @@ fail:
 	return NULL;
 }
 
+/* 存储分区剩余空间是否不足以再写入短信（预留 1 MiB 兜底）。 */
+static bool store_full(void)
+{
+	struct statvfs fs;
+	if (statvfs(CELL_STORE, &fs) < 0)
+		return false;
+	return (unsigned long long)fs.f_bavail * fs.f_frsize < 1024ULL * 1024ULL;
+}
+
+/* 发送方签名提取：内容开头【XX】→ out 存 XX（不含括号）；
+ * rest 返回】后正文起点（跳过紧随空白），调用方可据此剥离签名；
+ * 无签名返回 NULL。 */
+static const char *sms_sender(const char *text, char out[64], const char **rest)
+{
+	const char *s = text;
+	if (!s)
+		return NULL;
+	while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')
+		s++;
+	if (strncmp(s, "\xe3\x80\x90", 3))
+		return NULL;
+	const char *close = strstr(s, "\xe3\x80\x91");
+	size_t len = close ? (size_t)(close - s - 3) : 0;
+	if (!close || len < 3 || len > 60)
+		return NULL;
+	memcpy(out, s + 3, len);
+	out[len] = 0;
+	if (rest) {
+		const char *r = close + 3;
+		while (*r == ' ' || *r == '\t' || *r == '\r' || *r == '\n')
+			r++;
+		*rest = r;
+	}
+	return out;
+}
+
+/* 存量数据归一：旧落盘格式 sender 带【前缀（如“【中国联通”），剥掉括号取纯名 */
+static const char *sender_plain(const char *s, char out[64])
+{
+	if (!s || strncmp(s, "\xe3\x80\x90", 3))
+		return s;
+	const char *close = strstr(s, "\xe3\x80\x91");
+	size_t len = close ? (size_t)(close - s - 3) : strlen(s) - 3;
+	if (len > 63)
+		len = 63;
+	memcpy(out, s + 3, len);
+	out[len] = 0;
+	return out;
+}
+
+/* 预留：收信黑名单过滤 / 邮箱转发钩子。返回 false 丢弃该短信。 */
+static bool sms_accept_incoming(J *row)
+{
+	(void)row;
+	/* TODO: 黑名单过滤与邮件转发在此接入 */
+	return true;
+}
+
 static int save(J *data)
 {
 	J *config = sms_configuration();
@@ -96,9 +165,11 @@ static int save(J *data)
 		return -1;
 	const char *names[] = {"inbox", "sent"}, *limits[] = {"max_count", "max_sent_count"};
 	for (size_t i = 0; i < 2; i++) {
+		size_t max = (size_t)json_object_get_int(get(config, limits[i]));
+		if (!max)
+			continue; /* 0 = 不限制 */
 		J *a = get(data, names[i]);
-		size_t n = json_object_array_length(a),
-		       max = (size_t)json_object_get_int(get(config, limits[i]));
+		size_t n = json_object_array_length(a);
 		if (n > max)
 			json_object_array_del_idx(a, 0, n - max);
 	}
@@ -136,18 +207,27 @@ J *sms_inbox(J *rows)
 		const char *stamp = str(row, "timestamp"), *end = NULL;
 		if (stamp)
 			end = strptime(stamp, "%Y-%m-%d %H:%M:%S", &tm);
-		if (!concat || !text_equal(str(row, "kind"), "received") || part < 1 ||
-		    part > total || total > 255 || !end || *end) {
+		/* 收件箱行（received）与同步到存储区的副本行（submitted，
+		 * CMGW 写入读回）都按 UDH 分片重组；副本读回无时间戳，
+		 * 窗口匹配对它们放行（同一引用/号码 + 存储区槽位不重排） */
+		bool copy = text_equal(str(row, "kind"), "submitted");
+		if (!concat || (!text_equal(str(row, "kind"), "received") && !copy) ||
+		    part < 1 ||
+		    part > total || total > 255 || (!copy && (!end || *end))) {
 			json_object_array_add(messages, row);
 			continue;
 		}
 		time_t timestamp = timegm(&tm);
 		struct group *g = NULL;
 		int ref = json_object_get_int(get(concat, "reference"));
+		const char *peer = str(row, "peer");
 		for (size_t j = used; j > 0; j--) {
 			struct group *test = &groups[j - 1];
-			if (text_equal(test->peer, str(row, "peer")) && test->reference == ref &&
-			    test->total == total &&
+			/* SIM 副本无 peer（modem 写入器错位丢失 DA），NULL 视为相等，
+			 * 否则同一长短信的两片各自成组、互报 Missing part */
+			if (((!test->peer && !peer) ||
+			     (test->peer && peer && !strcmp(test->peer, peer))) &&
+			    test->reference == ref && test->total == total &&
 			    llabs((long long)timestamp - test->stamp) <= 600 &&
 			    !test->parts[part]) {
 				g = test;
@@ -170,8 +250,14 @@ J *sms_inbox(J *rows)
 	for (size_t i = 0; i < used; i++) {
 		struct group *g = &groups[i];
 		J *ids = json_object_new_array();
+		J *items = json_object_new_array();
 		bool read = true;
 		size_t count = 0, capacity = 1, used_text = 0;
+		/* 重组行基行 = 该 reference 首个到达的分片，其 sender 可能为空
+		 * （签名在分片 1，但分片到达顺序不保证）——从任一分片补非空 sender */
+		const char *sender = str(g->row, "sender");
+		if (!sender || !*sender)
+			sender = NULL;
 		for (int p = 1; p <= g->total; p++) {
 			J *r = g->parts[p];
 			capacity += r && str(r, "text")
@@ -185,6 +271,7 @@ J *sms_inbox(J *rows)
 					json_object_put(groups[j].parts[k]);
 			free(groups);
 			json_object_put(ids);
+			json_object_put(items);
 			json_object_put(messages);
 			errorf(CELL_SYSTEM, "SMS text allocation failed");
 			return NULL;
@@ -198,6 +285,21 @@ J *sms_inbox(J *rows)
 				count++;
 				json_object_array_add(ids, json_object_get(get(r, "id")));
 				read &= json_object_get_boolean(get(r, "read"));
+				/* 存储区分片删除需要每片的 {index,pdu_sha256}
+				 * （sms_delete 逐片核对，SIM 槽位不重排） */
+				const char *psha = str(r, "pdu_sha256");
+				if (get(r, "index") && psha && *psha) {
+					J *it = json_object_new_object();
+					json_object_object_add(it, "index",
+							       json_object_get(get(r, "index")));
+					string(it, "pdu_sha256", psha);
+					json_object_array_add(items, it);
+				}
+				if (!sender) {
+					const char *ps = str(r, "sender");
+					if (ps && *ps)
+						sender = ps;
+				}
 				s = str(r, "text");
 				length = s ? (size_t)json_object_get_string_len(get(r, "text")) : 0;
 				if (!length) {
@@ -213,7 +315,13 @@ J *sms_inbox(J *rows)
 			used_text += length;
 		}
 		json_object_object_add(g->row, "part_ids", ids);
+		if (json_object_array_length(items))
+			json_object_object_add(g->row, "part_items", items);
+		else
+			json_object_put(items);
 		boolean(g->row, "read", read);
+		if (sender)
+			string(g->row, "sender", sender);
 		integer(get(g->row, "concat"), "received", (int64_t)count);
 		boolean(get(g->row, "concat"), "complete", count == (size_t)g->total);
 		json_object_object_add(g->row, "text",
@@ -268,6 +376,37 @@ fail:
 	return value;
 }
 
+/* inbox 落盘写互斥：archive() 在短信 worker 线程执行，邮件降级补写
+ * （sms_fallback_store）在 mail 发送线程执行，二者共享 sms.json。 */
+static pthread_mutex_t history_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* 邮件降级补落盘：按 id 去重后追加进 inbox；row 引用转移给本函数 */
+int sms_fallback_store(J *row)
+{
+	pthread_mutex_lock(&history_lock);
+	J *data = load();
+	if (!data) {
+		pthread_mutex_unlock(&history_lock);
+		json_object_put(row);
+		return -1;
+	}
+	J *rows = get(data, "inbox");
+	bool duplicate = false;
+	for (size_t i = 0; i < json_object_array_length(rows); i++)
+		if (text_equal(str(json_object_array_get_idx(rows, i), "id"), str(row, "id")))
+			duplicate = true;
+	int rc = 0;
+	if (!duplicate) {
+		string(row, "source", "mail_fallback");
+		json_object_array_add(rows, row);
+		rc = save(data);
+	}
+	json_object_put(data);
+	pthread_mutex_unlock(&history_lock);
+	json_object_put(row);
+	return rc;
+}
+
 static int archive(const char *pdu, const char *source, J *index)
 {
 	char *upper = strdup(pdu);
@@ -280,15 +419,14 @@ static int archive(const char *pdu, const char *source, J *index)
 	free(upper);
 	if (hash_error)
 		return -1;
-	J *data = load();
-	if (!data)
+	/* 落盘开关只影响存储分支；邮件转发与其并行，开关由 mail.c 依据
+	 * /etc/config/udx-mail 自行判断（对应架构：新短信 → 读取ME →
+	 * 现有落盘 ∥ SMTP 同步） */
+	J *config = sms_configuration();
+	if (!config)
 		return -1;
-	J *rows = get(data, "inbox");
-	for (size_t i = 0; i < json_object_array_length(rows); i++)
-		if (text_equal(str(json_object_array_get_idx(rows, i), "id"), digest)) {
-			json_object_put(data);
-			return 0;
-		}
+	bool store = json_object_get_boolean(get(config, "store_to_device"));
+	json_object_put(config);
 	J *decoded = sms_decode(pdu);
 	if (!decoded) {
 		decoded = json_object_new_object();
@@ -306,10 +444,50 @@ static int archive(const char *pdu, const char *source, J *index)
 	string(row, "raw_pdu", pdu);
 	if (index)
 		json_object_object_add(row, "modem_index", json_object_get(index));
-	json_object_array_add(rows, row);
+	char sender[64];
+	const char *rest = NULL;
+	if (sms_sender(str(row, "text"), sender, &rest)) {
+		string(row, "sender", sender);
+		/* 落盘剥离签名：正文只存】后内容，签名不重复出现在正文里 */
+		string(row, "text", rest);
+	} else {
+		/* 兜底：无【XX】签名 → 发送方置空（前端显示 —），正文原文落盘 */
+		string(row, "sender", "");
+	}
+	if (!sms_accept_incoming(row)) {
+		json_object_put(decoded);
+		json_object_put(row);
+		return 0;
+	}
+	/* 邮件转发异步排队（内部克隆 row），绝不阻塞短信主流程 */
+	mail_hook_sms(row);
+	int rc = 0;
+	if (store) {
+		if (store_full()) {
+			json_object_put(decoded);
+			json_object_put(row);
+			return errorf(CELL_SYSTEM, "No free space for SMS storage");
+		}
+		pthread_mutex_lock(&history_lock);
+		J *data = load();
+		if (data) {
+			J *rows = get(data, "inbox");
+			bool duplicate = false;
+			for (size_t i = 0; i < json_object_array_length(rows); i++)
+				if (text_equal(str(json_object_array_get_idx(rows, i), "id"),
+					       digest))
+					duplicate = true;
+			if (!duplicate) {
+				json_object_array_add(rows, row);
+				rc = save(data);
+			}
+			json_object_put(data);
+		} else
+			rc = -1;
+		pthread_mutex_unlock(&history_lock);
+	}
 	json_object_put(decoded);
-	int rc = save(data);
-	json_object_put(data);
+	json_object_put(row);
 	return rc;
 }
 
@@ -318,7 +496,9 @@ int sms_configure(struct controller *c, J *settings)
 	J *value = settings ? json_object_get(settings) : sms_configuration();
 	if (!value)
 		return -1;
-	int mode = json_object_get_boolean(get(value, "direct_receive")) ? 2 : 1;
+	/* 接收模式固定为 mode 2（直接上报到设备）；是否落盘由 store_to_device
+	 * 设置在 archive() 中决定，与 modem 侧配置无关。 */
+	int mode = 2;
 	json_object_put(value);
 	char command[64];
 	snprintf(command, sizeof(command), "AT+CNMI=3,%d,0,1,0", mode);
@@ -333,7 +513,7 @@ int sms_configure(struct controller *c, J *settings)
 	if (!r)
 		return -1;
 	bool valid = json_object_array_length(r) == 5;
-	const char *wanted[] = {"3", mode == 2 ? "2" : "1", "0", "1", "0"};
+	const char *wanted[] = {"3", "2", "0", "1", "0"};
 	for (size_t i = 0; i < 5; i++)
 		valid &=
 		    text_equal(json_object_get_string(json_object_array_get_idx(r, i)), wanted[i]);
@@ -536,6 +716,183 @@ static bool id_in(J *ids, const char *id)
 	return false;
 }
 
+/* 大小写不敏感子串匹配；needle 为空视为不过滤。 */
+static bool contains(const char *haystack, const char *needle)
+{
+	if (!needle || !*needle)
+		return true;
+	return haystack && strcasestr(haystack, needle) != NULL;
+}
+
+/* "YYYY-MM-DD" 转当日边界 epoch（end_of_day 时为 23:59:59）。 */
+static time_t day_edge(const char *text, bool end_of_day)
+{
+	struct tm tm = {0};
+	if (!text || !*text || !strptime(text, "%Y-%m-%d", &tm))
+		return 0;
+	time_t t = timegm(&tm);
+	return end_of_day ? t + 86399 : t;
+}
+
+static int64_t row_time(J *row, const char *folder)
+{
+	return json_object_get_int64(get(row, text_equal(folder, "inbox") ? "received_at"
+									  : "timestamp"));
+}
+
+/* 分页查询（WP3/WP4）：模糊搜索号码/联系人/内容、时间范围、状态过滤。
+ * inbox/sent 纯存储查询，不经 modem，长短信分片同样重组。rows 按时间
+ * 倒序并附加 sender 字段。 */
+J *sms_page(struct controller *c, J *args)
+{
+	const char *folder = str(args, "folder");
+	if (!text_equal(folder, "inbox") && !text_equal(folder, "sent")) {
+		errorf(CELL_INVALID, "Invalid SMS folder");
+		return NULL;
+	}
+	int64_t page = json_object_get_int64(get(args, "page")),
+		size = json_object_get_int64(get(args, "page_size"));
+	if (page < 1 || size < 1 || size > 100) {
+		errorf(CELL_INVALID, "Invalid SMS pagination");
+		return NULL;
+	}
+	const char *number = str(args, "number"),
+		   *textq = str(args, "text"), *senderq = str(args, "sender"),
+		   *state = str(args, "state");
+	time_t from = day_edge(str(args, "start"), false),
+	       to = day_edge(str(args, "end"), true);
+	bool inbox = text_equal(folder, "inbox");
+	J *owner = load();
+	if (!owner)
+		return NULL;
+	J *rows = get(owner, folder);
+	J *visible = inbox ? sms_inbox(rows) : jclone(rows);
+	if (!visible) {
+		json_object_put(owner);
+		return NULL;
+	}
+	size_t count = json_object_array_length(visible);
+	bool failed_folder = !inbox;
+	int64_t unread = 0, failed = 0;
+	J **matched = calloc(count ? count : 1, sizeof(*matched));
+	size_t used = 0;
+	if (!matched) {
+		json_object_put(visible);
+		json_object_put(owner);
+		errorf(CELL_SYSTEM, "SMS page allocation failed");
+		return NULL;
+	}
+	for (size_t i = 0; i < count; i++) {
+		J *row = json_object_array_get_idx(visible, i);
+		bool failed_row =
+			inbox ? false
+			      : (text_equal(str(row, "state"), "failed") ||
+				 text_equal(str(row, "state"), "uncertain"));
+		if (inbox && !json_object_get_boolean(get(row, "read")))
+			unread++;
+		if (failed_row)
+			failed++;
+		if (inbox && text_equal(state, "unread") &&
+		    json_object_get_boolean(get(row, "read")))
+			continue;
+		if (inbox && text_equal(state, "read") &&
+		    !json_object_get_boolean(get(row, "read")))
+			continue;
+		if (failed_folder && ((text_equal(state, "failed") && !failed_row) ||
+				      (text_equal(state, "sent") && failed_row)))
+			continue;
+		/* 号码：收件箱匹配对端 peer，已发送记录落盘字段是 number（收件人） */
+		const char *peer = str(row, "peer");
+		if (!contains(inbox ? (peer ? peer : str(row, "number"))
+				    : str(row, "number"), number))
+			continue;
+		if (!contains(str(row, "text"), textq))
+			continue;
+		int64_t t = row_time(row, folder);
+		if ((from && t < from) || (to && t > to))
+			continue;
+		/* 发送方：优先取已存储签名，否则从内容现算；旧格式括号归一 */
+		char computed[64], plain[64];
+		const char *s = str(row, "sender") ? str(row, "sender")
+						   : sms_sender(str(row, "text"), computed, NULL);
+		const char *shown = sender_plain(s, plain);
+		if (!contains(shown, senderq))
+			continue;
+		/* 输出行附带 sender（纯签名名，无括号），供发送方展示与搜索 */
+		J *out = jclone(row);
+		json_object_object_del(out, "raw_pdu");
+		string(out, "sender", shown ? shown : "");
+		matched[used++] = out;
+	}
+	json_object_put(visible);
+	json_object_put(owner);
+	/* 按时间倒序插入排序（数据量小，无需 qsort） */
+	for (size_t i = 1; i < used; i++) {
+		J *v = matched[i];
+		int64_t tv = row_time(v, folder);
+		size_t j = i;
+		for (; j && row_time(matched[j - 1], folder) < tv; j--)
+			matched[j] = matched[j - 1];
+		matched[j] = v;
+	}
+	size_t total = used, first = (size_t)(page - 1) * (size_t)size;
+	if (first > total)
+		first = total;
+	size_t last = first + (size_t)size;
+	if (last > total)
+		last = total;
+	J *out_rows = json_object_new_array();
+	for (size_t i = first; i < last; i++)
+		json_object_array_add(out_rows, matched[i]);
+	for (size_t i = 0; i < first; i++)
+		json_object_put(matched[i]);
+	for (size_t i = last; i < total; i++)
+		json_object_put(matched[i]);
+	free(matched);
+	J *out = json_object_new_object();
+	string(out, "folder", folder);
+	integer(out, "page", page);
+	integer(out, "page_size", size);
+	integer(out, "total", (int64_t)total);
+	integer(out, "unread", unread);
+	integer(out, "failed", failed);
+	json_object_object_add(out, "rows", out_rows);
+	return out;
+}
+
+/* 未读/失败全量统计（独立于分页，喂导航徽标；无参数、无行数据）。
+ * 口径与 sms_page 一致：收件箱走可见过滤（黑名单不计），失败含 uncertain */
+J *sms_stats(void)
+{
+	J *data = load();
+	if (!data)
+		return NULL;
+	int64_t unread = 0, failed = 0;
+	J *rows = get(data, "inbox");
+	J *visible = rows ? sms_inbox(rows) : NULL;
+	if (visible) {
+		size_t count = json_object_array_length(visible);
+		for (size_t i = 0; i < count; i++)
+			if (!json_object_get_boolean(get(json_object_array_get_idx(visible, i), "read")))
+				unread++;
+		json_object_put(visible);
+	}
+	rows = get(data, "sent");
+	if (rows) {
+		size_t count = json_object_array_length(rows);
+		for (size_t i = 0; i < count; i++) {
+			const char *state = str(json_object_array_get_idx(rows, i), "state");
+			if (text_equal(state, "failed") || text_equal(state, "uncertain"))
+				failed++;
+		}
+	}
+	json_object_put(data);
+	J *out = json_object_new_object();
+	integer(out, "unread", unread);
+	integer(out, "failed", failed);
+	return out;
+}
+
 static J *history_execute(struct controller *c, const char *operation, J *args)
 {
 	if (!strcmp(operation, "sms_history"))
@@ -551,8 +908,8 @@ static J *history_execute(struct controller *c, const char *operation, J *args)
 		integer(values, "sms.max_count", json_object_get_int(get(args, "max_count")));
 		integer(values, "sms.max_sent_count",
 			json_object_get_int(get(args, "max_sent_count")));
-		string(values, "sms.direct_receive",
-		       json_object_get_boolean(get(args, "direct_receive")) ? "1" : "0");
+		string(values, "sms.store_to_device",
+		       json_object_get_boolean(get(args, "store_to_device")) ? "1" : "0");
 		int rc = cell_config_commit(values, NULL);
 		json_object_put(values);
 		if (rc < 0)
@@ -691,6 +1048,54 @@ static J *delete_inbox_message(struct controller *c, J *args)
 	return ok ? history_execute(c, "sms_delete_history", args) : NULL;
 }
 
+/* sms_delete：refresh → 核对 index+sha → CMGD → readback，删除成功返回
+ * deleted_index。在当前 CPMS 区执行。 */
+static J *sms_delete_current(struct controller *c, J *args)
+{
+	J *value = sms_refresh(c);
+	if (!value)
+		return NULL;
+	J *rows = get(value, "messages");
+	bool match = false;
+	int index = json_object_get_int(get(args, "index"));
+	for (size_t i = 0; i < json_object_array_length(rows); i++) {
+		J *r = json_object_array_get_idx(rows, i);
+		if (json_object_get_int(get(r, "index")) == index &&
+		    text_equal(str(r, "pdu_sha256"), str(args, "pdu_sha256")))
+			match = true;
+	}
+	json_object_put(value);
+	if (!match) {
+		errorf(CELL_INVALID, "SMS selection changed; refresh before deleting");
+		return NULL;
+	}
+	char command[48];
+	snprintf(command, sizeof(command), "AT+CMGD=%d", index);
+	char *raw = controller_at(c, command, 5);
+	if (!raw)
+		return NULL;
+	free(raw);
+	value = sms_refresh(c);
+	if (!value)
+		return NULL;
+	rows = get(value, "messages");
+	match = false;
+	for (size_t i = 0; i < json_object_array_length(rows); i++) {
+		J *r = json_object_array_get_idx(rows, i);
+		if (json_object_get_int(get(r, "index")) == index &&
+		    text_equal(str(r, "pdu_sha256"), str(args, "pdu_sha256")))
+			match = true;
+	}
+	json_object_put(value);
+	if (match) {
+		errorf(CELL_MODEM, "SMS deletion readback failed");
+		return NULL;
+	}
+	J *result = json_object_new_object();
+	integer(result, "deleted_index", index);
+	return result;
+}
+
 J *sms_execute(struct controller *c, const char *operation, J *args)
 {
 	if (transport_admit(&c->transport) < 0)
@@ -728,8 +1133,6 @@ J *sms_execute(struct controller *c, const char *operation, J *args)
 		json_object_object_add(out, "items", rows);
 		return out;
 	}
-	if (!strcmp(operation, "sms_refresh"))
-		return sms_refresh(c);
 	if (!strcmp(operation, "sms_send")) {
 		if (sent_start(c, args) < 0) {
 			c->sms_active_request[0] = 0;
@@ -829,50 +1232,8 @@ J *sms_execute(struct controller *c, const char *operation, J *args)
 		errorf(kind, "%s", saved);
 		return NULL;
 	}
-	if (!strcmp(operation, "sms_delete")) {
-		J *value = sms_refresh(c);
-		if (!value)
-			return NULL;
-		J *rows = get(value, "messages");
-		bool match = false;
-		int index = json_object_get_int(get(args, "index"));
-		for (size_t i = 0; i < json_object_array_length(rows); i++) {
-			J *r = json_object_array_get_idx(rows, i);
-			if (json_object_get_int(get(r, "index")) == index &&
-			    text_equal(str(r, "pdu_sha256"), str(args, "pdu_sha256")))
-				match = true;
-		}
-		json_object_put(value);
-		if (!match) {
-			errorf(CELL_INVALID, "SMS selection changed; refresh before deleting");
-			return NULL;
-		}
-		char command[48];
-		snprintf(command, sizeof(command), "AT+CMGD=%d", index);
-		char *raw = controller_at(c, command, 5);
-		if (!raw)
-			return NULL;
-		free(raw);
-		value = sms_refresh(c);
-		if (!value)
-			return NULL;
-		rows = get(value, "messages");
-		match = false;
-		for (size_t i = 0; i < json_object_array_length(rows); i++) {
-			J *r = json_object_array_get_idx(rows, i);
-			if (json_object_get_int(get(r, "index")) == index &&
-			    text_equal(str(r, "pdu_sha256"), str(args, "pdu_sha256")))
-				match = true;
-		}
-		json_object_put(value);
-		if (match) {
-			errorf(CELL_MODEM, "SMS deletion readback failed");
-			return NULL;
-		}
-		J *result = json_object_new_object();
-		integer(result, "deleted_index", index);
-		return result;
-	}
+	if (!strcmp(operation, "sms_delete"))
+		return sms_delete_current(c, args);
 	errorf(CELL_INVALID, "Unknown SMS operation");
 	return NULL;
 }

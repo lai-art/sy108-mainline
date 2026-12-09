@@ -9,7 +9,7 @@
 struct operation {
 	const char *name;
 	unsigned family;
-	const char *fields[8];
+	const char *fields[9];
 	size_t count;
 };
 static const struct operation operations[] = {
@@ -53,12 +53,18 @@ static const struct operation operations[] = {
     {"sms_delete_history", 5, {"folder", "id"}, 2},
     {"sms_history", 5, {NULL}, 0},
     {"sms_mark_read", 5, {"id"}, 1},
+    {"sms_page", 5, {"folder", "page", "page_size", "number", "text", "sender", "start", "end", "state"}, 9},
     {"sms_refresh", 5, {NULL}, 0},
     {"sms_send", 5, {"number", "text", "request_id"}, 3},
-    {"sms_settings", 5, {"max_count", "max_sent_count", "direct_receive"}, 3},
+    {"sms_settings", 5, {"store_to_device", "max_count", "max_sent_count"}, 3},
+    {"sms_stats", 5, {NULL}, 0},
     {"status", 0, {NULL}, 0},
     {"operation_status", 0, {"id", "boot_id", "broker_id"}, 3},
-    {"unlock", 1, {"scope"}, 1}};
+    {"unlock", 1, {"scope"}, 1},
+    {"voice_answer", 10, {NULL}, 0},
+    {"voice_dial", 10, {"number"}, 1},
+    {"voice_dtmf", 10, {"digit"}, 1},
+    {"voice_hangup", 10, {NULL}, 0}};
 
 static const struct operation *lookup(const char *name)
 {
@@ -123,6 +129,8 @@ int controller_validate(const char *name, J *args)
 		return apn_validate(name, args);
 	if (op->family == 4)
 		return mode_validate(name, args);
+	if (op->family == 10)
+		return voice_validate(name, args);
 	if (!strcmp(name, "connect") || !strcmp(name, "radio") || !strcmp(name, "policy")) {
 		for (size_t i = 0; i < op->count; i++)
 			if (!json_object_is_type(get(args, op->fields[i]), json_type_boolean))
@@ -616,6 +624,7 @@ static int initialize(struct controller *c)
 		string(c->status, "sms_receive_error", cell_error);
 	} else
 		string(c->status, "sms_receive_error", NULL);
+	voice_init(c);
 	c->initialized = true;
 	return 0;
 }
@@ -1005,6 +1014,8 @@ J *controller_execute(struct controller *c, const char *name, J *args)
 		return mode_execute(c, name, args);
 	if (op->family == 5)
 		return sms_execute(c, name, args);
+	if (op->family == 10)
+		return voice_execute(c, name, args);
 	if (!strcmp(name, "apn"))
 		return apn_direct(c, args);
 	if (!strcmp(name, "policy")) {

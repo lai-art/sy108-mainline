@@ -153,4 +153,42 @@ J *mode_set_nr(struct controller *c, const char *mode);
 int mode_nr_matches(struct controller *c, const char *mode);
 J *mode_execute(struct controller *c, const char *operation, J *args);
 int mode_validate(const char *operation, J *args);
+/* 短信历史重构：分页/统计/接收入库/降级落盘 */
+int sms_fallback_store(J *row);
+J *sms_page(struct controller *c, J *args);
+J *sms_stats(void);
+/* 语音通话：URC 钩子 + 呼叫控制（voice.c） */
+void voice_hook_line(const char *line);
+int voice_init(struct controller *c);
+/* 通话音频媒体桥（voice_media.c）：ws 8701 + PCM 桥 + GCM 帧 */
+int voice_media_init(void);
+void voice_media_bridge_stop(void);
+bool voice_call_active(void);
+void voice_audio_rearm(void);
+void voice_media_rec_trigger(void);
+void voice_media_preopen(void);
+int voice_media_key(unsigned char key[32]);
+void voice_dial_watchdog(struct controller *c);
+int voice_validate(const char *name, J *args);
+J *voice_execute(struct controller *c, const char *name, J *args);
+J *voice_status_load(void);
+J *voice_location(J *args);
+J *voice_settings_get(void);
+J *voice_settings_save(J *args);
+J *voice_contacts_get(void);
+J *voice_contacts_save(J *args);
+J *voice_calllog(void);
+J *voice_calllog_clear(J *args);
+J *voice_calllog_delete(J *args);
+J *voice_recordings_list(void);
+J *voice_recording_delete(J *args);
+J *voice_recording_read(J *args);
+/* 通话自动录音配置（settings.json auto_record/keep/naming）与元数据回写 */
+void voice_recording_config(bool *enabled, int *keep, char *fmt, size_t fmt_sz,
+			    char *dir, size_t dir_sz, char *number, size_t number_sz);
+void voice_recording_commit(const char *name, const char *dir, const char *number,
+			    int keep);
+J *voice_keyinfo(void);
+/* SMTP 转发钩子（mail.c 提供；本构建为 mail_stub.c 空实现） */
+void mail_hook_sms(J *row);
 #endif

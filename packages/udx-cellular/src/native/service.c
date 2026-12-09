@@ -315,6 +315,10 @@ static void *worker(void *opaque)
 			failed(c, "SMS receive: ");
 		if (!c->transport.poisoned && telemetry_step(c) < 0)
 			failed(c, "Telemetry: ");
+		/* 呼出看门狗：dialing 期间轮询 CLCC 兜底（自带节流），
+		 * 通话音频路由 AT（SPAPAUDMODE/SPAUDRECORD）亦由此驱动 */
+		if (!c->transport.poisoned)
+			voice_dial_watchdog(c);
 		if (c->transport.session_dead) {
 			exit_status = 1;
 			break;
@@ -549,6 +553,12 @@ static int bus_method(struct ubus_context *ctx, struct ubus_object *object,
 		reply = stored_status(control, "apn-status.json");
 	else if (!strcmp(method, "sms_receipt"))
 		reply = send_receipt(control, args);
+	else if (!strcmp(method, "sms_page"))
+		/* inbox/sent 纯存储查询。 */
+		reply = sms_page(control->controller, args);
+	else if (!strcmp(method, "sms_stats"))
+		/* 纯存储计数：未读/失败全量统计，喂导航徽标，与分页解耦 */
+		reply = sms_stats();
 	else if (!strcmp(method, "network_setup") || !strcmp(method, "network_teardown")) {
 		int ret;
 		if (!strcmp(method, "network_setup")) {
@@ -571,7 +581,33 @@ static int bus_method(struct ubus_context *ctx, struct ubus_object *object,
 		reply = json_object_new_object();
 		boolean(reply, "accepted", !ret);
 		integer(reply, "generation", control->network.generation);
-	} else {
+	} else if (!strcmp(method, "voice_status"))
+		reply = voice_status_load();
+	else if (!strcmp(method, "voice_loc"))
+		reply = voice_location(args);
+	else if (!strcmp(method, "voice_settings"))
+		reply = voice_settings_get();
+	else if (!strcmp(method, "voice_settings_save"))
+		reply = voice_settings_save(args);
+	else if (!strcmp(method, "voice_contacts"))
+		reply = voice_contacts_get();
+	else if (!strcmp(method, "voice_contacts_save"))
+		reply = voice_contacts_save(args);
+	else if (!strcmp(method, "voice_calllog"))
+		reply = voice_calllog();
+	else if (!strcmp(method, "voice_calllog_clear"))
+		reply = voice_calllog_clear(args);
+	else if (!strcmp(method, "voice_calllog_delete"))
+		reply = voice_calllog_delete(args);
+	else if (!strcmp(method, "voice_recordings"))
+		reply = voice_recordings_list();
+	else if (!strcmp(method, "voice_recording_read"))
+		reply = voice_recording_read(args);
+	else if (!strcmp(method, "voice_recording_delete"))
+		reply = voice_recording_delete(args);
+	else if (!strcmp(method, "voice_keyinfo"))
+		reply = voice_keyinfo();
+	else {
 		J *request = json_object_new_object();
 		string(request, "operation", method);
 		json_object_object_add(request, "arguments", json_object_get(args));
@@ -655,8 +691,13 @@ static int control_start(struct control *control, struct transport *transport)
 	if (uloop_fd_add(&control->wake, ULOOP_READ))
 		return -1;
 	J *names = controller_operations();
-	const char *extra[] = {"quiesce",     "sms_status",    "sms_history_status", "apn_status",
-			       "sms_receipt", "network_setup", "network_teardown"};
+	const char *extra[] = {
+	    "quiesce",	     "sms_status",	    "sms_history_status", "apn_status",
+	    "sms_receipt",   "network_setup",	    "network_teardown",	  "voice_status",
+	    "voice_loc",     "voice_settings",	    "voice_settings_save", "voice_contacts",
+	    "voice_contacts_save",		    "voice_calllog",	  "voice_calllog_clear",
+	    "voice_calllog_delete",		    "voice_recordings",	  "voice_recording_read",
+	    "voice_recording_delete",		    "voice_keyinfo"};
 	size_t count = json_object_array_length(names),
 	       total = count + sizeof(extra) / sizeof(*extra);
 	control->methods = calloc(total, sizeof(*control->methods));
@@ -800,6 +841,9 @@ int main(void)
 		return 1;
 	}
 	json_object_put(apn);
+	/* 语音媒体桥：ws 8701 + PCM 桥；启动失败不阻塞主流程（仅无媒体） */
+	if (voice_media_init() < 0)
+		syslog(LOG_WARNING, "voice media bridge unavailable");
 	int rc = pthread_create(&control.thread, NULL, worker, &control);
 	if (rc) {
 		control_close(&control);

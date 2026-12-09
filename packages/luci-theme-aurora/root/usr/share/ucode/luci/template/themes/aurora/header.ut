@@ -228,6 +228,9 @@
 		{% if (!blank_page): %}
 		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
 		<script src="{{ resource }}/cbi.js?v={{ asset_version }}"></script>
+		<script src="{{ resource }}/udx-voice-crypto.js?v={{ asset_version }}"></script>
+		<script src="{{ resource }}/udx-voice-media.js?v={{ asset_version }}"></script>
+		<script src="{{ resource }}/udx-phone-bar.js?v={{ asset_version }}"></script>
 		{% endif %}
 	</head>
 
