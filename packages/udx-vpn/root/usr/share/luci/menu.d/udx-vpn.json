@@ -1,7 +1,19 @@
 {
- "admin/udx/vpn-easytier": {
+ "admin/vpn": {
+  "title": "VPN",
+  "order": 45,
+  "action": {
+   "type": "firstchild"
+  },
+  "depends": {
+   "acl": [
+    "udx-vpn"
+   ]
+  }
+ },
+ "admin/vpn/easytier": {
   "title": "EasyTier 虚拟组网",
-  "order": 60,
+  "order": 10,
   "action": {
    "type": "view",
    "path": "vpn/easytier"
@@ -12,9 +24,9 @@
    ]
   }
  },
- "admin/udx/vpn-zerotier": {
+ "admin/vpn/zerotier": {
   "title": "ZeroTier 虚拟组网",
-  "order": 61,
+  "order": 20,
   "action": {
    "type": "view",
    "path": "vpn/zerotier"
