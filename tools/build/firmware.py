@@ -4,6 +4,7 @@
 from pathlib import Path
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -34,7 +35,19 @@ archive_path = Path(
     subprocess.check_output([sys.executable, str(PROJECT / 'tools/build/kernel-source.py')], text=True).strip()
 )
 revision = subprocess.check_output(['git', '-C', str(PROJECT), 'rev-parse', 'HEAD'], text=True).strip()
-build_id = subprocess.check_output(['git', '-C', str(PROJECT), 'describe', '--always', '--dirty'], text=True).strip()
+# 版本戳优先级：CI 显式传入的 SY108_BUILD_ID（tag 构建 = tag 名）> git describe。
+# 这里以前无条件用 describe，把 workflow 传进来的 tag 名覆盖掉了：v2026.12.09
+# 的 tag 构建落盘成 sy108-v2026.12.02-3-41-g9d71bc6，首页显示 v2026.12.02-3
+# (2026-12-02)，OTA 按日期比较就永远认为线上更新（12-09）比本地新。
+# describe 必须带 --tags：仓库的发布 tag 是轻量 tag，不带 --tags 会被忽略，
+# 退回上一个附注 tag + 提交数（同样的假旧版本）。
+env_build_id = os.environ.get('SY108_BUILD_ID', '').strip()
+if env_build_id and env_build_id.lower() != 'auto':
+    build_id = env_build_id
+else:
+    build_id = subprocess.check_output(
+        ['git', '-C', str(PROJECT), 'describe', '--tags', '--always', '--dirty'],
+        text=True).strip()
 common = [
     f'LINUX_SOURCE={archive_path.name}',
     'LINUX_SITE=file:///downloads',
