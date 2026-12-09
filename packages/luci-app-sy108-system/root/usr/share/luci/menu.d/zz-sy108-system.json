@@ -2,8 +2,8 @@
   "admin/udx/overview": {
     "title": "数据看板"
   },
-  "admin/system/maintenance": {
-    "title": "System maintenance",
+  "admin/system/flash": {
+    "title": "系统维护",
     "order": 70,
     "action": {
       "type": "view",
