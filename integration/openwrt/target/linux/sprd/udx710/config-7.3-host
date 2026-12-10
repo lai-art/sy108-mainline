@@ -231,7 +231,27 @@ CONFIG_NETLINK_DIAG=y
 # CONFIG_PCPU_DEV_REFCNT is not set
 # CONFIG_RPS is not set
 # CONFIG_BQL is not set
-# CONFIG_WIRELESS is not set
+# Wireless core. mainline carries the full 802.11 stack because the single USB
+# port can run as a host with an external USB Wi-Fi adapter (BL-M7921AU1 /
+# MT7921AUN, USB 0e8d:7961, driver mt7921u). There is no on-SoC WCN block, so
+# SIPA never sees a WIFI endpoint and the AP traffic stays on the CPU.
+CONFIG_WIRELESS=y
+CONFIG_RFKILL=y
+CONFIG_CFG80211=y
+# WEXT keeps old iwconfig-style tooling alive; LuCI uses nl80211 regardless.
+CONFIG_CFG80211_WEXT=y
+# regulatory.db is embedded through CONFIG_EXTRA_FIRMWARE because mt7921u is
+# built in and probes before the rootfs is mounted. The signature check must
+# stay off: there is no wireless-regdb key in certs/, so a signed-db
+# requirement can never be met on this board.
+# CFG80211_CERTIFICATION_ONUS only has a prompt with CONFIG_EXPERT=y (it is set
+# at the top of this file); without EXPERT, REQUIRE_SIGNED_REGDB has no prompt
+# and silently defaults to y, which makes the kernel throw the embedded db away
+# at boot ("regdb signature failed").
+CONFIG_CFG80211_CERTIFICATION_ONUS=y
+# CONFIG_CFG80211_USE_KERNEL_REGDB_KEYS is not set
+# CONFIG_CFG80211_REQUIRE_SIGNED_REGDB is not set
+CONFIG_MAC80211=y
 # CONFIG_ETHTOOL_NETLINK is not set
 CONFIG_PCI=y
 # CONFIG_PCIEASPM is not set
@@ -342,7 +362,25 @@ CONFIG_USB_RTL8152=y
 # the usbnet framework. USB_USBNET selects MII; AX88179_178A selects CRC32.
 CONFIG_USB_USBNET=y
 CONFIG_USB_NET_AX88179_178A=y
-# CONFIG_WLAN is not set
+# USB Ethernet adapters that can share the same port: AX88179A and NCM-mode
+# dongles/modems enumerate as CDC-NCM, so pin the class drivers instead of
+# relying on their default-y state.
+CONFIG_USB_NET_CDC_NCM=y
+CONFIG_USB_NET_CDCETHER=y
+CONFIG_WLAN=y
+CONFIG_WLAN_VENDOR_MEDIATEK=y
+# MediaTek mt76, USB side only, single chip family. Every symbol is listed
+# explicitly: a selected symbol silently dropped from a cached kernel tree once
+# produced an image that booted without wireless.
+CONFIG_MT76_CORE=y
+CONFIG_MT76_USB=y
+CONFIG_MT76_CONNAC_LIB=y
+CONFIG_MT792x_LIB=y
+CONFIG_MT792x_USB=y
+CONFIG_MT7921_COMMON=y
+CONFIG_MT7921U=y
+# MT76_CORE selects PAGE_POOL; mt76 receives into page_pool pages.
+CONFIG_PAGE_POOL=y
 # CONFIG_INPUT_LEDS is not set
 CONFIG_INPUT_EVDEV=y
 # CONFIG_KEYBOARD_ATKBD is not set
@@ -579,11 +617,23 @@ CONFIG_VIDEO_CAMERA_SENSOR=y
 CONFIG_VIDEO_DEV=y
 CONFIG_VIDEO_V4L2_I2C=y
 CONFIG_VIDEO_V4L2_SUBDEV_API=y
-# Dual role: the port still comes up as peripheral (management network) because
-# the board DTS sets usb-role-switch + role-switch-default-mode = "peripheral".
-# Host mode is opt-in at run time via /sys/class/usb_role/*/role.
+# Host-only build. The single USB port drives an external USB Wi-Fi adapter or
+# a USB Ethernet adapter instead of acting as the NCM management device. The
+# device kernel (config-7.3) keeps CONFIG_USB_DWC3_DUAL_ROLE; only this variant
+# is host, because DTS fixes dr_mode at compile time. There is no run-time role
+# switch: /sys/class/usb_role is intentionally absent.
 CONFIG_USB_DWC3_HOST=y
 # CONFIG_USB_DWC3_DUAL_ROLE is not set
 CONFIG_USB_DWC3_DEBUG=y
 # CONFIG_USB_DWC3_GADGET is not set
 CONFIG_RT_GROUP_SCHED_DEFAULT_DISABLED=y
+
+# MT7921AU firmware and the regulatory database are embedded in the kernel
+# image instead of living in the rootfs: mt7921u is built in and requests them
+# during probe, before the squashfs root is mounted. Only the two files the
+# MT7921 path reads are listed.
+# The directory is rewritten by tools/build/firmware.py to the checkout that is
+# actually building (CI mounts the repository at /project), so this line is a
+# placeholder and never the value the kernel sees.
+CONFIG_EXTRA_FIRMWARE="mediatek/WIFI_RAM_CODE_MT7961_1.bin mediatek/WIFI_MT7961_patch_mcu_1_2_hdr.bin regulatory.db"
+CONFIG_EXTRA_FIRMWARE_DIR="/project/integration/openwrt/firmware"

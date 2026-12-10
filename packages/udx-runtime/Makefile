@@ -38,6 +38,7 @@ define Package/udx-runtime/install
 	$(INSTALL_DIR) $(1)/usr/sbin $(1)/usr/libexec
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/udx-runtime $(1)/usr/sbin/
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/udx-verify-root $(1)/usr/libexec/
+	chmod 0755 $(1)/etc/board.d/03-sy108-wifi $(1)/usr/sbin/udx-wifi-band
 	printf '180\n' > $(1)/etc/udx-trial-seconds
 	printf 'sy108-%s\n' '$(SY108_BUILD_ID)' > $(1)/etc/udx-system-build
 endef
