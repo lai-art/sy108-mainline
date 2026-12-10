@@ -95,9 +95,12 @@ set)
 	want="${2:-}"
 	case "$want" in
 	host|device) ;;
-	*) die "usage: $0 set host|device" ;;
+	*) die "usage: $0 set host|device | auto on|off | probe" ;;
 	esac
-	[ "$want" = "device" ] && ensure_device
+	# The device kernel is never shipped: dump the running one before leaving
+	# device mode, otherwise host -> device has nothing to write back and the
+	# board can only return by reflashing. Both directions need it.
+	[ "$(mode_now)" = "device" ] && ensure_device
 	k_ok "$want" || die "kernel $DIR/$want.kernel missing or not DHTB"
 	if [ "$(mode_now)" = "$want" ]; then
 		echo "already $want"
@@ -112,7 +115,35 @@ set)
 		reboot
 	fi
 	;;
+auto)
+	# Re-arming after the probe spent its budget must also clear the counters,
+	# otherwise the next boot would immediately disable auto again.
+	case "${2:-}" in
+	on)
+		uci set sy108_usbmode.state.auto=1
+		uci commit sy108_usbmode
+		echo 0 > /etc/sy108-usb-auto.count
+		echo 0 > /etc/sy108-usb-auto.empty
+		echo "auto on (counters cleared); takes effect on the next boot"
+		;;
+	off)
+		uci set sy108_usbmode.state.auto=0
+		uci commit sy108_usbmode
+		echo "auto off; the board stays in $(mode_now) mode until asked"
+		;;
+	*)
+		printf 'auto=%s trigger=%s max_empty_host=%s\n' \
+			"$(uci -q get sy108_usbmode.state.auto)" \
+			"$(uci -q get sy108_usbmode.state.trigger)" \
+			"$(uci -q get sy108_usbmode.state.max_empty_host)"
+		;;
+	esac
+	;;
+probe)
+	# Run the boot probe now instead of waiting for the next boot.
+	exec /usr/libexec/sy108-usb-auto
+	;;
 *)
-	die "usage: $0 status | set host|device"
+	die "usage: $0 status | set host|device | auto on|off | probe"
 	;;
 esac

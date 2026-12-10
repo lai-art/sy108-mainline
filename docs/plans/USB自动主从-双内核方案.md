@@ -60,3 +60,37 @@
 3. 不插任何东西开机 → 会尝试 host，12 s 后回 device；第二次空转后 `auto=0`。
 4. 插 USB 网卡（8153B/AX88179）开机 → device 等 44 s → 切 host → 重启后 `ls /sys/bus/usb/devices` 应出现设备，`br-usb` 里多出 `eth0`，192.168.9.1 从网卡侧可达。
 5. 手动回退：`sy108-usbmode set device`。
+
+## 6. Wi-Fi 并入（2026-12-10）
+
+无线栈只进 **host 内核**（`config-7.3-host`），device 内核保持原样：这和 v8 一致（v8 的 device 内核里也搜不到 mt7921），也让管理口内核少背 1 MB 多。
+
+| 项 | 内容 |
+|---|---|
+| 驱动 | `CONFIG_MT7921U=y`，连带 `MT7921_COMMON / MT792x_LIB / MT792x_USB / MT76_CONNAC_LIB / MT76_USB / MT76_CORE / PAGE_POOL` 全部显式写死（以前被缓存树静默丢过符号） |
+| 802.11 | `CONFIG_WIRELESS / CFG80211 / CFG80211_WEXT / MAC80211`，`CFG80211_CERTIFICATION_ONUS=y` 且关掉 `REQUIRE_SIGNED_REGDB`（cert 里没有 regdb 公钥，开了就必然丢库） |
+| 固件内嵌 | `CONFIG_EXTRA_FIRMWARE` 带 `mediatek/WIFI_RAM_CODE_MT7961_1.bin`、`mediatek/WIFI_MT7961_patch_mcu_1_2_hdr.bin`、`regulatory.db`，`EXTRA_FIRMWARE_DIR=/project/integration/openwrt/firmware`（容器固定挂载点） |
+| 用户态 | `wifi-scripts`、`wpad-mbedtls`、`iw`、`DRIVER_11AC/AX_SUPPORT`；regdb 与 mt7921 firmware 的 rootfs 包故意不选，避免第二份过期副本 |
+| 首启配置 | `board.d/03-sy108-wifi` 写 `wlan.defaults`（network=usbmgmt、SSID SY108、2.4G ch6 / 5G ch149）；`070-wifi-default-network.patch` 让 mac80211.uc 认这些默认值，并把 AP 挂到 `usbmgmt` 而不是空的 `lan` |
+| 频段切换 | `udx-wifi-band 2g|5g|--rollback`，单射频只能一个频段 |
+| 桥接 | 网卡与 AP 都在 `br-usb`（192.168.9.1/24），由 `50-udx-usb-lan` 热插拔入桥 |
+
+## 7. 自动流程（比 v8 少一次死等）
+
+1. 首启：写 `mode=device`，本轮不探测。
+2. 之后每次开机：
+   - 等 `udx-boot-state report` 不再是 `trial/pending`（最多 20 s）。正在 OTA 试运行时不碰内核，避免把好镜像判成坏镜像回滚。
+   - device：最多 44 s 等主机枚举 NCM；枚举到就留在 device。
+   - host：最多 60 s 盯根口有没有设备（vid:pid 任一出现即算）；有就留在 host，Wi-Fi 的话顺手 `wifi config && wifi up`。
+   - host 60 s 什么都没有 → **当次启动内立即切回 device**，并把 `auto` 置 0（`max_empty_host=1`）。v8 是"下次开机再切"，要空转两次才停。
+3. 手动面：`sy108-usbmode status | set host|device | auto on|off | probe`。`auto on` 会清计数，重新允许一次试探。
+
+限制还是硬件那条：device 模式下端口是 peripheral，不供 VBUS，插进去的网卡根本不上电，**软件无法在 device 模式下"看见"网卡**。真正的"插网卡才 host"要等 MCU 串口修好，用 MCU 的 CC/VBUS 事件做触发（`trigger=event` 已留好）。
+
+## 8. 构建流程改动
+
+- `firmware.py host --kernel-only` 先查三个固件 blob 是否在仓库里，缺了立即报错（否则报错会埋在内核 Kbuild 深处）。
+- `firmware.py main` 若没编 host 内核，会删掉缓存里的旧 `host.kernel`（避免把上一版内核塞进新镜像），并打印下一步命令。
+- CI：main 任务先编 host 内核再编主镜像；新增"Verify HOST kernel"硬门禁（DHTB 头、≤108 LEB、DTB `dr_mode=host`、内核配置里 `MT7921U/MAC80211/CFG80211/R8152/AX88179` 齐全、staging 与产物逐字节一致）。
+- CI：缓存失效口径把 `patches-7.3-host/*.patch` 也算进去，避免 host 补丁改了却复用旧内核树。
+- CI：`wifi-host` 分支不再单独构建（能力已并入 main），产物前缀统一 `sy108`。

@@ -27,7 +27,8 @@ define Package/udx-usbmode/description
   (/etc/sy108-kernels/{device,host}.kernel) and switches by writing the chosen
   one into the UBI boot volume and rebooting. The boot-time probe keeps device
   mode when a host enumerates the NCM gadget and switches to host when nothing
-  does, with a give-up budget so an idle port cannot reboot forever.
+  does; a host boot that finds no adapter reverts to device in the same boot and
+  then stops probing, so an idle port cannot reboot forever.
 endef
 
 define Package/udx-usbmode/conffiles

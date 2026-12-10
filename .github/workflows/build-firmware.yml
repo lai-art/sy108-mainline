@@ -7,13 +7,10 @@ name: build-firmware
 
 on:
   push:
-    # `wifi-host` is the "SY108 无线网卡版" line: the single USB port runs in
-    # host mode and drives an external MT7921AU Wi-Fi adapter, instead of the
-    # gadget NCM management port that plain `main` keeps. Both lines build
-    # independently - each push only rebuilds its own branch, and artifacts
-    # never mix. Releases stay tag-only (see the `release` job), so pushing
-    # this branch cannot overwrite a mainline release.
-    branches: [main, wifi-host]
+    # One product line now: main carries BOTH USB roles as two static kernels
+    # (device = NCM management port, host = external Wi-Fi/Ethernet adapter),
+    # so there is no separate `wifi-host` branch build any more.
+    branches: [main]
     tags: ['v*']
   pull_request:
     branches: [main]
@@ -33,19 +30,12 @@ concurrency:
   # leaves the branch without an artifact, so only the queued run is replaced.
   cancel-in-progress: false
 
-# Artifact names are part of the product identity. A HOST image and a mainline
-# image currently ship the very same inner filenames (sysupgrade.bin,
-# boot.bin, ...), so two downloads in one folder silently overwrite each
-# other and a mainline device can be flashed with the wrong firmware. Keep
-# mainline at `sy108-*` and give the wifi-host line a distinct `SY108-HOST-*`
-# prefix. One variable drives both the build and the release job, so a tag
-# build cannot end up looking for the other prefix. A tag push has the tag as
-# ref_name, so releases keep the mainline `sy108` identity - releases are the
-# mainline channel, and tags are only cut on main. Every artifact also ends in
-# a BUILD_STAMP (UTC+8, YYYYMMDD-HHMM) from the meta job, so two builds of the
-# same line never overwrite each other and the age of an image is obvious.
+# Artifact names are part of the product identity. There is a single line
+# again (`sy108`), and every artifact ends in a BUILD_STAMP (UTC+8,
+# YYYYMMDD-HHMM) from the meta job, so two builds never overwrite each other
+# and the age of an image is obvious. Releases stay tag-only (see `release`).
 env:
-  ARTIFACT_PREFIX: ${{ github.ref_name == 'wifi-host' && 'SY108-HOST' || 'sy108' }}
+  ARTIFACT_PREFIX: sy108
 
 jobs:
   # Both profiles must carry the SAME timestamp, and the release job has to
@@ -79,7 +69,7 @@ jobs:
     needs: meta
     name: build-${{ matrix.profile }}
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 180
+    timeout-minutes: 240
     env:
       # The arm64 runner exposes four processors; the container limit is
       # clamped to the host capacity anyway, but stating it keeps the make
@@ -134,7 +124,7 @@ jobs:
         run: |
           KD=$(ls -d out/openwrt-build/build_dir/target-*/linux-sprd_udx710 2>/dev/null || true)
           [ -n "$KD" ] || { echo "No prepared kernel tree in cache; nothing to drop"; exit 0; }
-          want=$(cat integration/openwrt/target/linux/sprd/patches-7.3/*.patch 2>/dev/null | sha256sum | cut -d' ' -f1)
+          want=$(cat integration/openwrt/target/linux/sprd/patches-7.3/*.patch integration/openwrt/target/linux/sprd/udx710/patches-7.3-host/*.patch 2>/dev/null | sha256sum | cut -d' ' -f1)
           have=$(cat "$KD/.sy108-patch-hash" 2>/dev/null || true)
           if [ "$want" != "$have" ]; then
             echo "target patches changed ($have -> $want): dropping the prepared kernel tree"
@@ -194,6 +184,32 @@ jobs:
           set -o pipefail
           python3 tools/build/firmware.py ${{ matrix.profile }} --jobs 4 2>&1 | tee build-${{ matrix.profile }}.log
 
+      # The dual-role image is only useful if the host kernel actually got
+      # built, carries the Wi-Fi stack and fits the boot volume; all three have
+      # failed silently before (a dropped Kconfig symbol, a stale cache, an
+      # oversized capsule). Hard gates, not warnings.
+      - name: Verify HOST kernel for the dual-role image
+        if: matrix.profile == 'main'
+        run: |
+          kernel=out/images/host/kernel.bin
+          [ -f "$kernel" ] || { echo "::error::$kernel missing - the image would boot device-only"; exit 1; }
+          [ "$(head -c 4 "$kernel")" = "DHTB" ] || { echo "::error::$kernel is not a DHTB capsule"; exit 1; }
+          size=$(wc -c < "$kernel")
+          budget=$((108 * 126976))
+          echo "host kernel: $size bytes, boot volume budget: $budget bytes"
+          [ "$size" -le "$budget" ] || { echo "::error::host kernel exceeds the 108-LEB boot volume"; exit 1; }
+          python3 tools/check/dt-role.py --profile main --expect host out/images/host/board.dtb
+          cfg=out/images/host/kernel.config
+          for sym in CONFIG_USB_DWC3_HOST=y CONFIG_MT7921U=y CONFIG_MAC80211=y \
+                     CONFIG_CFG80211=y CONFIG_USB_RTL8152=y CONFIG_USB_NET_AX88179_178A=y; do
+            grep -qx "$sym" "$cfg" || { echo "::error::$sym missing from the host kernel config"; exit 1; }
+          done
+          grep -q '^CONFIG_EXTRA_FIRMWARE=' "$cfg" || { echo "::error::embedded firmware list missing from the host kernel config"; exit 1; }
+          staged=out/openwrt-build/files/etc/sy108-kernels/host.kernel
+          [ -f "$staged" ] || { echo "::error::$staged missing - the main build did not stage the host kernel"; exit 1; }
+          cmp -s "$staged" "$kernel" || { echo "::error::staged host kernel differs from the built one"; exit 1; }
+          echo "host kernel verified: host-role DTB, Wi-Fi stack present, staged into the rootfs"
+
       # GitHub withholds the runner log for fork repositories (403 even for the
       # owner-less public API), so a compiler error inside the build step is
       # otherwise invisible. Persist the log as an artifact on failure so it can
@@ -211,7 +227,7 @@ jobs:
         run: |
           KD=$(ls -d out/openwrt-build/build_dir/target-*/linux-sprd_udx710 2>/dev/null || true)
           [ -n "$KD" ] || exit 0
-          cat integration/openwrt/target/linux/sprd/patches-7.3/*.patch 2>/dev/null | sha256sum | cut -d' ' -f1 > "$KD/.sy108-patch-hash"
+          cat integration/openwrt/target/linux/sprd/patches-7.3/*.patch integration/openwrt/target/linux/sprd/udx710/patches-7.3-host/*.patch 2>/dev/null | sha256sum | cut -d' ' -f1 > "$KD/.sy108-patch-hash"
 
       - name: Collect artifacts
         run: |
@@ -219,27 +235,6 @@ jobs:
           cp -a out/images/${{ matrix.profile }}/. artifact/${{ matrix.profile }}/
           cd artifact/${{ matrix.profile }}
           sha256sum * > SHA256SUMS || true
-
-      # Plain text marker so an extracted artifact is still recognisable
-      # after the zip filename is gone. Deliberately NOT appended to
-      # SHA256SUMS: that file is generated by the previous step and must stay
-      # byte-identical to what the build emitted.
-      - name: Mark HOST variant
-        if: env.ARTIFACT_PREFIX == 'SY108-HOST'
-        run: |
-          cat > artifact/${{ matrix.profile }}/SY108-HOST.txt <<EOF
-          SY108 HOST variant - wifi-host branch
-          USB role : host (external USB Wi-Fi / wired LAN adapters)
-          Uplink   : cellular wwan0 only; every USB adapter is a LAN port
-          Artifact : ${{ env.ARTIFACT_PREFIX }}-${{ matrix.profile }}-${{ env.BUILD_STAMP }}
-          Built    : ${{ env.BUILD_STAMP }} (UTC+8, YYYYMMDD-HHMM)
-          Commit   : ${{ github.sha }}
-          Run      : ${{ github.run_number }}
-
-          Inner filenames stay standard (sysupgrade.bin, boot.bin, ...) so
-          SHA256SUMS and the flash tooling keep working. The zip and this
-          marker are what distinguish this image from a mainline build.
-          EOF
 
       # A stale build-tree cache can silently drop a package that was just
       # added under packages/: defconfig reuses the old package index, so the
@@ -370,12 +365,13 @@ jobs:
           body: |
             SY108 firmware.
 
-            Artifact prefix `${{ env.ARTIFACT_PREFIX }}`: `sy108` = mainline,
-            `SY108-HOST` = host-mode wireless/LAN line. Build stamp
-            `${{ env.BUILD_STAMP }}` (UTC+8, YYYYMMDD-HHMM) is part of every
-            artifact name. Inner filenames are identical between the two, so
-            keep their downloads in separate folders and check
-            `SY108-HOST.txt` before flashing.
+            Every artifact is prefixed `${{ env.ARTIFACT_PREFIX }}` and ends in
+            the BUILD_STAMP `${{ env.BUILD_STAMP }}` (UTC+8, YYYYMMDD-HHMM).
+
+            The main image is dual-role: it carries a device kernel (NCM
+            management port) and a host kernel (external USB Wi-Fi / Ethernet
+            adapter), and switches by replacing the kernel in the UBI boot
+            volume. Nothing extra has to be downloaded for that.
 
             * `sysupgrade.bin` - flash this from LuCI under System -> Maintenance,
               or with `sysupgrade -n /tmp/sysupgrade.bin` over SSH.

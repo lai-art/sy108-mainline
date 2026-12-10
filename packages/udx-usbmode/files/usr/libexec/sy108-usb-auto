@@ -1,16 +1,23 @@
 #!/bin/sh
-# Boot-time USB role probe. One decision per boot; the switch itself is a
-# kernel swap plus reboot, so this never loops inside a running system.
+# Boot-time USB role probe. One decision per boot; switching roles means
+# replacing the kernel in the UBI boot volume and rebooting, so this never
+# loops inside a running system.
 #
-# device: a host (PC) enumerates the NCM gadget -> stay. Nothing enumerates
-#         after 44 s -> the port is not talking to a host; try host mode.
-# host:   a USB device on bus 1 port 1 -> an adapter is present, stay.
-#         Nothing on the port -> go back to device.
+#   device: wait for a host (PC) to enumerate the NCM gadget -> stay device.
+#           Nothing enumerates after ~44 s -> the port is not talking to a
+#           host, so try host.
+#   host:   watch the root port for up to 60 s for a USB device (Wi-Fi or
+#           Ethernet adapter) -> adapter present, stay host.
+#           Nothing appears -> go back to device in the SAME boot, so the user
+#           never ends up on a dead image waiting for the next power cycle.
 #
-# An idle port looks exactly like "adapter not powered yet" from the AP side,
-# so a wrong guess costs one reboot. `max_empty_host` bounds that: after this
-# many host boots with nothing attached, auto turns itself off and stays
-# device until a human runs `sy108-usbmode set host` or re-enables auto.
+# Why "nothing on the port" is not a reliable answer: an adapter that is not
+# powered yet and an empty port look identical. `max_empty_host` still bounds
+# it - after that many failed host trials auto turns itself off and stays
+# device until someone runs `sy108-usbmode set host` / `sy108-usbmode auto on`.
+#
+# Never probe while an OTA trial boot is pending: switching roles reboots, and
+# a reboot before /run/udx-boot-accepted makes udx-runtime roll the image back.
 
 set -u
 
@@ -37,6 +44,42 @@ mode_now() {
 	[ -r "$MARK" ] && cat "$MARK" || echo device
 }
 
+uptime_s() {
+	cut -d. -f1 /proc/uptime
+}
+
+# Names of USB devices currently sitting on the root port, as vid:pid. Empty
+# when the port is idle. Interface directories (1-1:1.0) are skipped by only
+# reading idProduct from device directories.
+port_devices() {
+	for d in /sys/bus/usb/devices/1-1*; do
+		[ -r "$d/idProduct" ] || continue
+		printf '%s:%s ' "$(cat "$d/idVendor" 2>/dev/null)" "$(cat "$d/idProduct" 2>/dev/null)"
+	done
+}
+
+# udx-boot-confirm confirms the boot once management services are usable. A
+# role switch reboots, so probing during an unconfirmed upgrade trial would look
+# like a failed upgrade and roll the image back. `report` reads the durable misc
+# state without changing it; the accepted file alone cannot tell "ready" from
+# "never provisioned" (on a factory layout accept succeeds without writing it).
+boot_state() {
+	/usr/libexec/udx-boot-state report 2>/dev/null | sed -n 's/^state=//p'
+}
+
+wait_boot_settled() {
+	i=0
+	while [ "$i" -lt 20 ]; do
+		case "$(boot_state)" in
+		trial|pending) ;;
+		*) return 0 ;;
+		esac
+		sleep 1
+		i=$((i + 1))
+	done
+	return 1
+}
+
 mkdir -p /var/lock
 mkdir "$LOCK" 2>/dev/null || exit 0
 trap 'rmdir "$LOCK" 2>/dev/null' EXIT
@@ -56,27 +99,44 @@ fi
 
 sleep "${SY108_USB_PROBE_DELAY:-12}"
 
+if ! wait_boot_settled; then
+	log "upgrade trial still unconfirmed after 20 s, probe skipped this boot"
+	exit 0
+fi
+
 case "$mode" in
 host)
-	nic=$(cat /sys/bus/usb/devices/1-1/idProduct 2>/dev/null)
-	log "probe-host nic=${nic:-none} up=$(cut -d. -f1 /proc/uptime)s"
-	if [ -n "$nic" ]; then
+	watch=${SY108_USB_HOST_WATCH:-60}
+	deadline=$(( $(uptime_s) + watch ))
+	devices=""
+	while [ "$(uptime_s)" -lt "$deadline" ]; do
+		devices=$(port_devices)
+		[ -n "$devices" ] && break
+		sleep 3
+	done
+	log "probe-host port='${devices:-none}' watched=${watch}s up=$(uptime_s)s"
+	if [ -n "$devices" ]; then
 		echo 0 > "$EMPTY"
 		[ "$(n_counter "$COUNT")" -gt 0 ] && echo 0 > "$COUNT"
-		log "host: adapter $nic present, stay host"
+		log "host: adapter $devices present, stay host"
+		# A first boot in device mode generates no radio, so /etc/config/wireless
+		# can be empty when the adapter only shows up on a later host boot.
+		if [ ! -s /etc/config/wireless ] && command -v wifi >/dev/null 2>&1; then
+			log "host: /etc/config/wireless empty, generating and starting wifi"
+			( wifi config && wifi up ) >>"$LOG" 2>&1
+		fi
 		exit 0
 	fi
 	empty=$(( $(n_counter "$EMPTY") + 1 ))
 	echo "$empty" > "$EMPTY"
 	max=$(get max_empty_host)
-	[ -n "$max" ] || max=2
+	[ -n "$max" ] || max=1
 	if [ "$empty" -ge "$max" ]; then
 		uci set sy108_usbmode.state.auto=0
 		uci commit sy108_usbmode
-		log "host: nothing on the port $empty times, auto disabled"
-		exit 0
+		log "host: nothing on the port ($empty/$max empty trials), auto disabled after this revert"
 	fi
-	log "host: no adapter, back to device (empty=$empty/$max)"
+	log "host: no adapter in ${watch}s, reverting to device now"
 	"$MODESW" set device >>"$LOG" 2>&1
 	;;
 device)
@@ -88,7 +148,7 @@ device)
 		sleep 2
 		i=$((i + 1))
 	done
-	log "probe-device udc=${st:-none} waited=$((i * 2))s up=$(cut -d. -f1 /proc/uptime)s"
+	log "probe-device udc=${st:-none} waited=$((i * 2))s up=$(uptime_s)s"
 	if [ "$st" = "configured" ]; then
 		[ "$(n_counter "$COUNT")" -gt 0 ] && echo 0 > "$COUNT"
 		log "device: host enumerated the gadget, stay device"

@@ -2,10 +2,15 @@ config sy108_usbmode 'state'
 	# The kernel actually booted. Written by /usr/libexec/sy108-usbmode after a
 	# successful kernel swap, never edited by hand.
 	option mode 'device'
-	# Boot-time probe. 0 means "stay in the mode above until someone asks".
+	# Boot-time probe. Set to 0 by the probe itself once the trial budget is
+	# spent, so an unattended board cannot reboot forever.
 	option auto '1'
 	# event   - only try host when the board MCU reports a real notification
-	# timeout - try host whenever nothing enumerates the gadget (historical)
+	#           (needs a working MCU UART channel; see docs)
+	# timeout - try host whenever nothing enumerates the gadget (historical,
+	#           works today because the MCU channel does not)
 	option trigger 'timeout'
-	# Host boots with an empty port before auto gives up and stays device.
-	option max_empty_host '2'
+	# Failed host trials before auto turns itself off. 1 = one bad trial only:
+	# the board reverts to device in the same boot and then stays there until
+	# someone asks for host again.
+	option max_empty_host '1'

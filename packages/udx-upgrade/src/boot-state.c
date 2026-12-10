@@ -470,6 +470,31 @@ int main(int argc, char **argv)
 			fprintf(stderr, "%s\n", why);
 		return !!rc;
 	}
+	/* Read-only view for other boot-time scripts. The USB role probe must not
+	 * reboot the board while an upgrade trial is still unconfirmed, and the
+	 * accepted marker alone cannot tell "ready" from "never provisioned". */
+	if (!strcmp(argv[1], "report")) {
+		static const char *const names[] = {
+			[UDX_UPGRADE_INVALID] = "invalid",
+			[UDX_UPGRADE_READY] = "ready",
+			[UDX_UPGRADE_PENDING] = "pending",
+			[UDX_UPGRADE_RECOVERY] = "recovery",
+			[UDX_UPGRADE_TRIAL] = "trial",
+		};
+		struct volume v = {.fd = -1};
+		unsigned char *data;
+		enum udx_upgrade_state state = UDX_UPGRADE_INVALID;
+		if (!find_volume("misc", UDX_MISC_ENV_BYTES, &v)) {
+			data = malloc(v.capacity);
+			if (data && !readall(v.fd, data, v.capacity))
+				state = udx_misc_state(data, UDX_MISC_ENV_BYTES, 0);
+			free(data);
+			close(v.fd);
+		}
+		printf("state=%s\n", state <= UDX_UPGRADE_TRIAL ? names[state] : "invalid");
+		printf("accepted=%s\n", !access("/run/udx-boot-accepted", F_OK) ? "yes" : "no");
+		return 0;
+	}
 	if (strcmp(argv[1], "pending") && strcmp(argv[1], "trial"))
 		return 64;
 	if (property("/sys/firmware/devicetree/base/chosen/udx,boot-policy", "openwrt-v1"))

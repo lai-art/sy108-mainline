@@ -46,10 +46,27 @@ if a.profile == 'host':
     # Same source tree, two static roles: the variant kernel config plus the
     # DTS override. Both live beside the device files so a diff makes the
     # difference obvious.
-    shutil.copyfile(
-        PROJECT / 'integration/openwrt/target/linux/sprd/udx710/config-7.3-host',
-        tree / 'target/linux/sprd/udx710/config-7.3',
-    )
+    host_config = (PROJECT / 'integration/openwrt/target/linux/sprd/udx710/config-7.3-host').read_text()
+    # The kernel build itself runs inside the container, where this checkout is
+    # always mounted at /project (tools/lib/workspace.py pins that mount), so
+    # CONFIG_EXTRA_FIRMWARE_DIR stays that literal path. Check the blobs here
+    # instead: a missing file otherwise surfaces as a Kbuild "No rule to make
+    # target .../firmware/mediatek/..." deep in the kernel log.
+    firmware_dir = PROJECT / 'integration/openwrt/firmware'
+    missing = [
+        name for name in (
+            'mediatek/WIFI_RAM_CODE_MT7961_1.bin',
+            'mediatek/WIFI_MT7961_patch_mcu_1_2_hdr.bin',
+            'regulatory.db',
+        )
+        if not (firmware_dir / name).is_file()
+    ]
+    if missing:
+        raise SystemExit(f'missing embedded firmware under {firmware_dir}: ' + ', '.join(missing))
+    if 'CONFIG_EXTRA_FIRMWARE_DIR="/project/integration/openwrt/firmware"' not in host_config:
+        raise SystemExit('config-7.3-host lost CONFIG_EXTRA_FIRMWARE_DIR=/project/...; '
+                         'the container mount would no longer resolve the blobs')
+    (tree / 'target/linux/sprd/udx710/config-7.3').write_text(host_config)
     for patch in host_patches.glob('*.patch'):
         shutil.copyfile(patch, tree / 'target/linux/sprd/udx710/patches-7.3' / patch.name)
 lock = json.loads((PROJECT / 'manifests/kernel.json').read_text())
@@ -148,6 +165,7 @@ if a.profile == 'main':
         # warning: that kernel belongs to another source revision.
         (staged / 'host.kernel').unlink(missing_ok=True)
         print('warning: no host kernel built; image will be device-only')
+        print('         build it first: python3 tools/build/firmware.py host --kernel-only')
 run(['make', f'-j{a.jobs}', 'V=s', *common])
 output = OUT / 'images' / a.profile
 output.mkdir(parents=True, exist_ok=True)
