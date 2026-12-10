@@ -44,11 +44,16 @@ if luci.is_dir():
     if rc != 0:
         print(f'firmware: 跳过 LuCI 视图检查（git 返回 {rc}）', file=sys.stderr)
 host_patches = PROJECT / 'integration/openwrt/target/linux/sprd/udx710/patches-7.3-host'
+# OpenWrt 的补丁目录是 target/linux/sprd/patches-7.3（config 才在 udx710/ 下）。
+# 这里以前写成 target/linux/sprd/udx710/patches-7.3：copytree 不会建它，早期
+# copyfile 会抛 FileNotFoundError，加了 mkdir 之后变成“静默拷进没人读的目录”，
+# run #201 的 dt-role 检查才暴露：DTB 里 dr_mode 还是 peripheral。
+PATCH_DIR = 'target/linux/sprd/patches-7.3'
 # copytree(dirs_exist_ok) overwrites but never deletes. A HOST build in this
 # same tree leaves 900-usb-host.patch behind, and the next main build would
 # silently compile a host kernel with the widget role. Drop them first.
 for stale in host_patches.glob('*.patch'):
-    (tree / 'target/linux/sprd/udx710/patches-7.3' / stale.name).unlink(missing_ok=True)
+    (tree / PATCH_DIR / stale.name).unlink(missing_ok=True)
 shutil.copytree(
     PROJECT / 'integration/openwrt/target/linux/sprd',
     tree / 'target/linux/sprd',
@@ -79,10 +84,13 @@ if a.profile == 'host':
         raise SystemExit('config-7.3-host lost CONFIG_EXTRA_FIRMWARE_DIR=/project/...; '
                          'the container mount would no longer resolve the blobs')
     (tree / 'target/linux/sprd/udx710/config-7.3').write_text(host_config)
-    patch_dir = tree / 'target/linux/sprd/udx710/patches-7.3'
+    patch_dir = tree / PATCH_DIR
     patch_dir.mkdir(parents=True, exist_ok=True)
     for patch in host_patches.glob('*.patch'):
-        shutil.copyfile(patch, patch_dir / patch.name)
+        # 补丁在 Windows 上编辑很容易带 CRLF，`git apply --check` 直接报
+        # "patch does not apply"（900-usb-host.patch 第一版就是这样）。
+        # 拷进构建树时统一成 LF，别让编辑器换行符决定内核角色。
+        (patch_dir / patch.name).write_bytes(patch.read_bytes().replace(b'\r\n', b'\n'))
 lock = json.loads((PROJECT / 'manifests/kernel.json').read_text())
 archive_path = Path(
     subprocess.check_output([sys.executable, str(PROJECT / 'tools/build/kernel-source.py')], text=True).strip()
@@ -188,6 +196,15 @@ if a.profile == 'main':
         (staged / 'host.kernel').unlink(missing_ok=True)
         print('warning: no host kernel built; image will be device-only')
         print('         build it first: python3 tools/build/firmware.py host --kernel-only')
+    # 同一棵树里 HOST 内核刚编过，kernel 目录还留着 host 的 .config 和补丁状态。
+    # OpenWrt 的 prepare 戳未必会因此重跑，留着就会把 host 内核打进 device 镜像。
+    # 直接丢掉，让 main 从头 prepare + 编译 device 角色。
+    prepared = list((tree / 'build_dir').glob(f'target-*/linux-sprd_udx710/linux-{lock["version"]}'))
+    for candidate in prepared:
+        kconfig = candidate / '.config'
+        if kconfig.is_file() and 'CONFIG_USB_DWC3_HOST=y' in kconfig.read_text():
+            print(f'dropping HOST-role kernel tree {candidate.name}; main rebuilds device role')
+            shutil.rmtree(candidate)
 run(['make', f'-j{a.jobs}', 'V=s', *common])
 output = OUT / 'images' / a.profile
 output.mkdir(parents=True, exist_ok=True)
@@ -209,6 +226,14 @@ shutil.copyfile(kernel / '.config', output / 'kernel.config')
 dtb = 'udx710-sy108' + ('-recovery' if a.profile == 'recovery' else '') + '.dtb'
 shutil.copyfile(kernel / 'arch/arm64/boot/dts/sprd' / dtb, output / 'board.dtb')
 if a.profile == 'main':
+    # 双内核共用一个构建树：HOST 内核先在这里编过，main 必须回到 device 角色。
+    # 如果 prepared 内核目录被复用而没重新 prepare，产物就是 host 内核
+    # （没有 DWC3 gadget、没有 NCM），而镜像照样打得出、CI 照样绿。
+    run([sys.executable, str(PROJECT / 'tools/check/dt-role.py'),
+         '--profile', 'main', '--expect', 'peripheral', str(output / 'board.dtb')])
+    if 'CONFIG_USB_DWC3_HOST=y' in (kernel / '.config').read_text():
+        raise SystemExit('main kernel came out with CONFIG_USB_DWC3_HOST=y: the prepared '
+                         'kernel tree was reused from the HOST staging build')
     shutil.copyfile(bin_dir / 'openwrt-sprd-udx710-sy108-kernel.bin', output / 'boot.bin')
     roots = list(bin_dir.glob('*rootfs.squashfs'))
     if len(roots) != 1:

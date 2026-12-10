@@ -126,3 +126,11 @@
 - `91-udx-perf.conf` 增加 `net.ipv4.tcp_congestion_control = bbr`（`fq` 原本就是默认 qdisc）；回滚一条 `sysctl -w ...=cubic`，不用重刷。
 - 12-09 在 4 Mbps 弱覆盖下 BBR 略差的结论保留在文件注释里，避免以后又被反复推翻。
 
+
+### 8.4 HOST 内核真正编起来后连续两个错（run #200 / #201）
+
+- #200：`Build HOST kernel` 12 分钟后挂在 `scripts/Kconfig.include:40: C compiler 'aarch64-openwrt-linux-musl-gcc' not found`。`--kernel-only` 直接进 `target/linux/compile`，跳过了 `make world` 里的 `toolchain/install`；缓存命中时 toolchain 跟着整棵树恢复，缓存未命中（`tools/**` 一改就换 key）就必然缺。修法：显式补一条 `make toolchain/install`。
+- #201：内核真的编了 35 分钟，最后被自己的 dt-role 门禁拦下：`dr_mode is 'peripheral', expected 'host'`。根因是 `firmware.py` 把 `patches-7.3-host/*.patch` 拷到 `target/linux/sprd/udx710/patches-7.3`，而 OpenWrt 读的是 `target/linux/sprd/patches-7.3`（config 才在 `udx710/` 下）。之前 `copyfile` 会因为目录不存在直接抛错，加了 `mkdir` 之后变成“静默拷进没人读的目录”，只有 DTB 门禁能抓到。
+- 同一处还有第二个坑：`900-usb-host.patch` 在 Windows 上编辑带 CRLF，`git apply --check` 报 `patch does not apply`。修法：仓库文件转 LF，拷贝时统一 `\r\n` → `\n`。
+- 顺带补 main 侧的自检：`firmware.py main` 会先编译 host 内核再编 device 内核，同一个 kernel 目录可能还留着 host 的 `.config`/补丁状态。现在 main 开始前如果发现 `CONFIG_USB_DWC3_HOST=y` 的 kernel 树就直接删掉重建，编完再跑一次 `dt-role --expect peripheral`，防止把 host 内核打进 device 镜像而 CI 全绿。
+- 验证：把内核源码里钉死 commit 的 `udx710-sy108.dts` 拉下来，`git apply --check -p1` 原补丁失败、转 LF 后通过；设备树里没有其它 0xx 补丁改这个文件。
