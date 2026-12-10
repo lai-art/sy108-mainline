@@ -134,3 +134,13 @@
 - 同一处还有第二个坑：`900-usb-host.patch` 在 Windows 上编辑带 CRLF，`git apply --check` 报 `patch does not apply`。修法：仓库文件转 LF，拷贝时统一 `\r\n` → `\n`。
 - 顺带补 main 侧的自检：`firmware.py main` 会先编译 host 内核再编 device 内核，同一个 kernel 目录可能还留着 host 的 `.config`/补丁状态。现在 main 开始前如果发现 `CONFIG_USB_DWC3_HOST=y` 的 kernel 树就直接删掉重建，编完再跑一次 `dt-role --expect peripheral`，防止把 host 内核打进 device 镜像而 CI 全绿。
 - 验证：把内核源码里钉死 commit 的 `udx710-sy108.dts` 拉下来，`git apply --check -p1` 原补丁失败、转 LF 后通过；设备树里没有其它 0xx 补丁改这个文件。
+
+### 8.5 run #203：门禁脚本在容器里找不到（2026-12-10）
+
+- 现象：`build-recovery` 成功，`build-main` 走到 `Build main firmware` 末尾，镜像已经打完（46 MiB sysupgrade、manifest、checksum 都出了），最后一步门禁挂：
+  `/usr/bin/python3: can't open file '/home/runner/work/sy108-mainline/sy108-mainline/tools/check/dt-role.py': [Errno 2] No such file or directory`，退出码 2。
+- 根因：`firmware.py:232` 用 `run(...)` 调 dt-role，而 `run()` 是**进容器**执行（`workspace.container()` 把仓库挂到 `/project`、`out` 挂到 `/output`）。传的是宿主机绝对路径 `str(PROJECT / 'tools/check/dt-role.py')` 和 `str(output / 'board.dtb')`，容器里这两个路径都不存在。
+- 同文件里另外两处 dt-role 调用走的是 `subprocess.run`（宿主机执行），所以路径写法不同是对的；只有这条进容器的写错。
+- 修法：改成容器内路径 `/project/tools/check/dt-role.py` 与 `/output/images/<profile>/board.dtb`。
+- 附带确认：#203 的 `mtd-utils → ubi-utils` 修复生效，包安装阶段没有再报缺包；HOST 内核 8,395,264 B 正常暂存。
+

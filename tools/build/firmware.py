@@ -229,8 +229,12 @@ if a.profile == 'main':
     # 双内核共用一个构建树：HOST 内核先在这里编过，main 必须回到 device 角色。
     # 如果 prepared 内核目录被复用而没重新 prepare，产物就是 host 内核
     # （没有 DWC3 gadget、没有 NCM），而镜像照样打得出、CI 照样绿。
-    run([sys.executable, str(PROJECT / 'tools/check/dt-role.py'),
-         '--profile', 'main', '--expect', 'peripheral', str(output / 'board.dtb')])
+    # run() 进的是容器：PROJECT 挂到 /project，OUT 挂到 /output。
+    # 这里必须用容器内路径 —— 传宿主机绝对路径时容器里根本没这个文件，
+    # dt-role 直接 "No such file or directory"（run #203 就是这么挂的）。
+    run([sys.executable, '/project/tools/check/dt-role.py',
+         '--profile', 'main', '--expect', 'peripheral',
+         f'/output/images/{a.profile}/board.dtb'])
     if 'CONFIG_USB_DWC3_HOST=y' in (kernel / '.config').read_text():
         raise SystemExit('main kernel came out with CONFIG_USB_DWC3_HOST=y: the prepared '
                          'kernel tree was reused from the HOST staging build')
