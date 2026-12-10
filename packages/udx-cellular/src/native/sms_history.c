@@ -3,6 +3,7 @@
 #include "mail.h"
 #include <ctype.h>
 #include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -745,6 +746,7 @@ static int64_t row_time(J *row, const char *folder)
  * 倒序并附加 sender 字段。 */
 J *sms_page(struct controller *c, J *args)
 {
+	(void)c;
 	const char *folder = str(args, "folder");
 	if (!text_equal(folder, "inbox") && !text_equal(folder, "sent")) {
 		errorf(CELL_INVALID, "Invalid SMS folder");
