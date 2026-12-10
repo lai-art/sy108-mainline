@@ -115,12 +115,21 @@ jobs:
           fetch-tags: true
           submodules: recursive
 
+      # downloads 单独一份缓存：源码包和 feeds 快照跟 packages/tools 的改动无关，
+      # 混在构建树缓存里就意味着改一行 Makefile 也要重新下 ~1 GB。
+      - name: Cache source downloads
+        uses: actions/cache@v4
+        with:
+          path: out/downloads
+          key: sy108-downloads-${{ hashFiles('manifests/*.json', 'integration/openwrt/**') }}
+          restore-keys: |
+            sy108-downloads-
+
       - name: Cache build tree and downloads
         uses: actions/cache@v4
         with:
           path: |
             out/openwrt-build
-            out/downloads
             out/ccache
           # The cache restores the whole build tree, including the incremental
           # package-scan state under tmp/. A stale tree silently drops a package

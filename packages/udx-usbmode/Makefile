@@ -18,7 +18,7 @@ define Package/udx-usbmode
   SECTION:=net
   CATEGORY:=Network
   TITLE:=SY108 dual-kernel USB role switch
-  DEPENDS:=+procd +uci +ubus +busybox +mtd-utils
+  DEPENDS:=+procd +uci +ubus +busybox +ubi-utils
 endef
 
 define Package/udx-usbmode/description
