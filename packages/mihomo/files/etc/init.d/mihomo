@@ -305,6 +305,10 @@ start_service() {
 		return 1
 	}
 
+	# 规则集与订阅都往这两个目录落盘；远程 rule-provider 在目录不存在时
+	# 会直接报 "no such file" 并放弃下载，所以启动前先建好。
+	mkdir -p "$CONF_DIR/rules" "$CONF_DIR/providers"
+
 	# 配置以 uci 为唯一数据源，每次启动重建一份：这样界面上改的设置（模式、
 	# DNS、自定义分流、端口）一定生效，不会出现"改了没反应、要手动删配置"。
 	# gen 内部先写 .new 再 `mihomo -t` 校验，失败不落盘，所以这里失败可以直接

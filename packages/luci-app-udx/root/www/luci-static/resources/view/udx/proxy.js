@@ -57,6 +57,36 @@ var toggleRPC = rpc.declare({
 	params: [ 'name', 'enabled' ], expect: { '': {} }, reject: true
 });
 
+/* ---------- 规则集（远程分流表）与节点过滤 ---------- */
+var rulesetsRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'rulesets', expect: { '': {} }, reject: true
+});
+var rulesetAddRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'ruleset_add',
+	params: [ 'name', 'url', 'behavior', 'format', 'target', 'order', 'interval', 'enabled' ],
+	expect: { '': {} }, reject: true
+});
+var rulesetDelRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'ruleset_del',
+	params: [ 'name' ], expect: { '': {} }, reject: true
+});
+var rulesetToggleRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'ruleset_toggle',
+	params: [ 'name', 'enabled' ], expect: { '': {} }, reject: true
+});
+var rulesetUpdateRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'ruleset_update',
+	params: [ 'name' ], expect: { '': {} }, reject: true
+});
+var rulesetOrderRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'ruleset_order',
+	params: [ 'name', 'order' ], expect: { '': {} }, reject: true
+});
+var sourceOptsRPC = rpc.declare({
+	object: 'luci.udx.proxy', method: 'source_opts',
+	params: [ 'name', 'filter', 'exclude' ], expect: { '': {} }, reject: true
+});
+
 /* ---------- 增强功能：状态 / 模式 / 分流规则 / DNS ---------- */
 var statRPC = rpc.declare({
 	object: 'luci.udx.proxy', method: 'stat', expect: { '': {} }, reject: true
@@ -482,6 +512,33 @@ return view.extend({
 			])
 		]);
 
+		/* ---------- 规则集 ---------- */
+		/* 远程分流表：广告、流媒体、AI 站点这类「按类别整块分流」的需求，
+		 * 一条条加自定义规则不现实，规则集是内核自己拉文件、按域名批量判定。
+		 * 顺序很关键：全部排在自定义规则之后、国内直连表之前。 */
+		this.nodeRs = E('div', { 'class': 'udx-proxy-nodes' });
+
+		var btnRsAdd = E('button', {
+			'class': 'btn cbi-button cbi-button-action',
+			'click': function () { self.doRsAdd(); }
+		}, '添加规则集');
+
+		var btnRsRefresh = E('button', {
+			'class': 'btn cbi-button',
+			'click': function () { self.refreshRulesets(); }
+		}, '刷新');
+
+		var rsCard = E('div', { 'class': 'udx-card udx-c-rule' }, [
+			E('div', { 'class': 'udx-card-h' }, [
+				E('span', {}, '规则集'),
+				E('span', { 'class': 'udx-proxy-dim' }, '按类别整块分流，排在国内直连表之前')
+			]),
+			E('div', { 'class': 'udx-frame udx-proxy-node-wrap' }, [
+				this.nodeRs,
+				E('div', { 'class': 'udx-proxy-actions-row' }, [ btnRsAdd, btnRsRefresh ])
+			])
+		]);
+
 		/* ---------- DNS 与端口 ---------- */
 		this.btnDnsNormal = E('button', {
 			'class': 'btn cbi-button udx-proxy-mode',
@@ -559,8 +616,10 @@ return view.extend({
 
 		this.apply(this.st);
 		this.applyRules();
+		this.applyRulesets();
 		this.applySettings(this.settings);
 		this.applyStat(this.lastStat);
+		this.refreshRulesets();
 		this.doLogs();
 
 		/* 轮询：只刷状态和节点，不重画整页（否则搜索框会失焦）。
@@ -574,6 +633,7 @@ return view.extend({
 			]),
 			nodeCard,
 			ruleCard,
+			rsCard,
 			dnsCard,
 			testCard,
 			logCard
@@ -584,6 +644,7 @@ return view.extend({
 	 * 首次渲染和轮询都要用，逻辑必须完全一致。 */
 	apply: function (st) {
 		this.st = st || {};
+		this.rsList = (this.st.rulesets || []);
 
 		var running = !!this.st.running;
 		var enabled = !!this.st.enabled;
@@ -651,6 +712,7 @@ return view.extend({
 
 		if (this.manageOpen && !this.manageHold) this.renderManage();
 
+		this.applyRulesets();
 		this.renderNodes();
 	},
 
@@ -770,6 +832,288 @@ return view.extend({
 				self.applyRules();
 			}
 		}).catch(function () { /* 忽略 */ });
+	},
+
+	/* ---------- 规则集 ---------- */
+	applyRulesets: function () {
+		if (!this.nodeRs) return;
+		this.nodeRs.textContent = '';
+
+		var list = this.rsList || [];
+		if (list.length == 0) {
+			this.nodeRs.appendChild(E('div', { 'class': 'udx-proxy-dim' },
+				'还没有规则集。广告拦截、流媒体、AI 站点这类整块分流用规则集，' +
+				'内核按间隔自己拉文件，不用一条条写域名。'));
+			return;
+		}
+
+		/* 展示按 order 升序 —— 界面上看到的顺序就是匹配顺序 */
+		var sorted = list.slice(0).sort(function (a, b) {
+			return (+a.order || 50) - (+b.order || 50);
+		});
+		for (var i = 0; i < sorted.length; i++)
+			this.nodeRs.appendChild(this.rsRow(sorted[i]));
+	},
+
+	/* 缓存文件信息：「已拉取 / 大小 / 时间」，没拉到时给一句原因。
+	 * 规则集是远程文件，用户最常问的就是「到底拉下来了没有」。 */
+	rsCacheText: function (r) {
+		var f = (this.rsFiles || {})['ruleset-' + r.sec];
+		if (!f || !(f.size > 0)) return '尚未拉取';
+		var kb = f.size >= 1048576
+			? (f.size / 1048576).toFixed(1) + ' MB'
+			: Math.max(1, Math.round(f.size / 1024)) + ' KB';
+		/* mtime 是 epoch 秒，fmtTime 认的是 ISO 字符串，这里自己格式化 */
+		if (!(f.mtime > 0)) return kb;
+		var d = new Date(f.mtime * 1000);
+		if (isNaN(d.getTime())) return kb;
+		var p = function (n) { return (n < 10 ? '0' : '') + n; };
+		return kb + ' · ' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
+			' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+	},
+
+	rsRow: function (r) {
+		var self = this;
+		var dim = r.enabled ? '1' : '0.45';
+
+		var btnToggle = E('button', {
+			'class': 'btn cbi-button cbi-button-neutral udx-proxy-mini',
+			'click': function () { self.doRsToggle(r.sec, !r.enabled); }
+		}, r.enabled ? '禁用' : '启用');
+
+		var btnOrder = E('button', {
+			'class': 'btn cbi-button cbi-button-neutral udx-proxy-mini',
+			'click': function () { self.doRsOrder(r); }
+		}, '调序');
+
+		var btnUpdate = E('button', {
+			'class': 'btn cbi-button udx-proxy-mini',
+			'click': function () { self.doRsUpdate(r); }
+		}, '立即更新');
+
+		var btnDel = E('button', {
+			'class': 'btn cbi-button cbi-button-remove udx-proxy-mini',
+			'click': function () { self.doRsDel(r); }
+		}, '删除');
+
+		return E('div', { 'class': 'udx-proxy-prov' }, [
+			E('span', {
+				'class': 'udx-proxy-prov-name',
+				'style': 'flex:0 0 auto;font-size:11px;letter-spacing:.02em;opacity:' + dim
+			}, '#' + (r.order || 50)),
+			E('span', { 'class': 'udx-proxy-prov-stats', 'style': 'opacity:' + dim }, [
+				E('span', { 'style': 'font-weight:600;word-break:break-all' }, r.name),
+				E('span', {}, r.behavior + ' · ' + r.format + ' → ' + r.target),
+				E('span', { 'class': 'udx-proxy-dim' }, '缓存 ' + this.rsCacheText(r))
+			]),
+			btnToggle, btnOrder, btnUpdate, btnDel
+		]);
+	},
+
+	refreshRulesets: function () {
+		var self = this;
+		rulesetsRPC().then(function (r) {
+			if (r && r.ok) {
+				self.rsList = r.rulesets || [];
+				self.rsFiles = r.files || {};
+				self.applyRulesets();
+			}
+		}).catch(function () { /* 忽略 */ });
+	},
+
+	doRsToggle: function (sec, enabled) {
+		var self = this;
+		ui.showModal(null, [ E('p', { 'class': 'spinning' }, '正在重建配置') ]);
+		rulesetToggleRPC(sec, enabled ? '1' : '0').then(function (r) {
+			ui.hideModal();
+			if (!r || !r.ok) {
+				ui.addNotification(null, E('p', {}, '操作失败：' + ((r && r.error) || '未知错误')), 'error');
+				return;
+			}
+			self.refresh();
+			self.refreshRulesets();
+		}).catch(function (e) {
+			ui.hideModal();
+			ui.addNotification(null, E('p', {}, '操作失败：' + e), 'error');
+		});
+	},
+
+	doRsUpdate: function (r) {
+		var self = this;
+		rulesetUpdateRPC(r.sec).then(function (x) {
+			if (!x || !x.ok) {
+				ui.addNotification(null, E('p', {}, '更新失败：' + ((x && x.error) || '未知错误')), 'error');
+				return;
+			}
+			ui.addNotification(null, E('p', {}, '「' + r.name + '」已重新拉取'), 'info');
+		}).catch(function (e) {
+			ui.addNotification(null, E('p', {}, '更新失败：' + e), 'error');
+		});
+	},
+
+	doRsOrder: function (r) {
+		var self = this;
+		var inp = E('input', {
+			'class': 'cbi-input-text', 'type': 'number', 'min': '1', 'max': '999',
+			'value': r.order || 50, 'style': 'width:120px'
+		});
+		var errNode = E('div', { 'style': 'color:#dc2626;font-size:12px' }, '');
+
+		ui.showModal('调整顺序：' + r.name, [
+			E('p', { 'class': 'udx-proxy-dim' },
+				'数字越小越先匹配。广告拦截建议 10，AI 20，流媒体 30，Telegram 40。'),
+			inp, errNode,
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'btn', 'click': ui.hideModal }, '取消'),
+				E('button', {
+					'class': 'btn cbi-button cbi-button-positive',
+					'click': function () {
+						rulesetOrderRPC(r.sec, inp.value.trim()).then(function (x) {
+							if (!x || !x.ok) { errNode.textContent = (x && x.error) || '保存失败'; return; }
+							ui.hideModal();
+							self.refreshRulesets();
+						}).catch(function (e) { errNode.textContent = '' + e; });
+					}
+				}, '保存')
+			])
+		]);
+	},
+
+	doRsDel: function (r) {
+		var self = this;
+		ui.showModal('删除规则集', [
+			E('p', {}, '删除「' + r.name + '」？删掉后由它命中的分流立即失效。'),
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'btn', 'click': ui.hideModal }, '取消'),
+				E('button', {
+					'class': 'btn cbi-button cbi-button-negative',
+					'click': function () {
+						ui.hideModal();
+						rulesetDelRPC(r.sec).then(function (x) {
+							if (!x || !x.ok) {
+								ui.addNotification(null, E('p', {}, '删除失败：' + ((x && x.error) || '未知错误')), 'error');
+								return;
+							}
+							self.refreshRulesets();
+							self.refresh();
+						}).catch(function (e) {
+							ui.addNotification(null, E('p', {}, '删除失败：' + e), 'error');
+						});
+					}
+				}, '删除')
+			])
+		]);
+	},
+
+	/* 预设：常见类别直接给一套「名称 + 地址 + 行为 + 去向 + 顺序」，
+	 * 用户只需要点一下再确认。地址默认走 MetaCubeX 的 geo 目录，
+	 * 国内拉不动时把 raw 域名换成镜像即可（输入框可改）。 */
+	doRsAdd: function () {
+		var self = this;
+
+		var PRESETS = {
+			'': null,
+			ads: { name: '广告拦截', order: '10',
+				url: 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ads-all.yaml',
+				behavior: 'domain', format: 'yaml', target: 'REJECT' },
+			ai: { name: 'AI 站点', order: '20',
+				url: 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/openai.yaml',
+				behavior: 'domain', format: 'yaml', target: 'PROXY' },
+			stream: { name: '流媒体', order: '30',
+				url: 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/netflix.yaml',
+				behavior: 'domain', format: 'yaml', target: 'PROXY' },
+			tg: { name: 'Telegram', order: '40',
+				url: 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geoip/telegram.yaml',
+				behavior: 'ipcidr', format: 'yaml', target: 'PROXY' }
+		};
+
+		var selPreset = E('select', { 'class': 'cbi-input-select' }, [
+			E('option', { 'value': '' }, '自定义'),
+			E('option', { 'value': 'ads' }, '广告拦截 → REJECT'),
+			E('option', { 'value': 'ai' }, 'AI 站点 → 代理'),
+			E('option', { 'value': 'stream' }, '流媒体 → 代理'),
+			E('option', { 'value': 'tg' }, 'Telegram → 代理')
+		]);
+
+		var inpName = E('input', { 'class': 'cbi-input-text', 'placeholder': '例：广告拦截' });
+		var inpUrl = E('input', {
+			'class': 'cbi-input-text', 'style': 'font-family:monospace',
+			'placeholder': 'https://…/category-ads-all.yaml'
+		});
+		var selBeh = E('select', { 'class': 'cbi-input-select' }, [
+			E('option', { 'value': 'domain' }, 'domain（域名）'),
+			E('option', { 'value': 'ipcidr' }, 'ipcidr（IP 段）'),
+			E('option', { 'value': 'classical' }, 'classical（混合）')
+		]);
+		var selFmt = E('select', { 'class': 'cbi-input-select' }, [
+			E('option', { 'value': 'yaml' }, 'yaml'),
+			E('option', { 'value': 'text' }, 'text'),
+			E('option', { 'value': 'mrs' }, 'mrs（二进制）')
+		]);
+		var selTarget = E('select', { 'class': 'cbi-input-select' }, [
+			E('option', { 'value': 'REJECT' }, '拦截　REJECT'),
+			E('option', { 'value': 'REJECT-DROP' }, '静默丢弃　REJECT-DROP'),
+			E('option', { 'value': 'PROXY' }, '走代理　PROXY'),
+			E('option', { 'value': 'DIRECT' }, '直连　DIRECT'),
+			E('option', { 'value': '自动选择' }, '自动选择最快节点')
+		]);
+		var inpOrder = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'value': '50', 'style': 'width:100px' });
+		var inpIv = E('input', { 'class': 'cbi-input-text', 'type': 'number', 'value': '86400', 'style': 'width:120px' });
+
+		var errNode = E('div', { 'style': 'color:#dc2626;font-size:12px' }, '');
+
+		selPreset.addEventListener('change', function () {
+			var p = PRESETS[selPreset.value];
+			if (!p) return;
+			inpName.value = p.name;
+			inpUrl.value = p.url;
+			selBeh.value = p.behavior;
+			selFmt.value = p.format;
+			selTarget.value = p.target;
+			inpOrder.value = p.order;
+		});
+
+		var field = function (title, node) {
+			return E('div', { 'class': 'cbi-value' }, [
+				E('label', { 'class': 'cbi-value-title' }, title),
+				E('div', { 'class': 'cbi-value-field' }, [node])
+			]);
+		};
+
+		ui.showModal('添加规则集', [
+			field('快速选择', selPreset),
+			field('名称', inpName),
+			field('规则地址', inpUrl),
+			field('类型', selBeh),
+			field('格式', selFmt),
+			field('去向', selTarget),
+			field('顺序', inpOrder),
+			field('更新间隔(秒)', inpIv),
+			errNode,
+			E('div', { 'class': 'right' }, [
+				E('button', { 'class': 'btn', 'click': ui.hideModal }, '取消'),
+				E('button', {
+					'class': 'btn cbi-button cbi-button-positive',
+					'click': function () {
+						errNode.textContent = '';
+						rulesetAddRPC(inpName.value.trim(), inpUrl.value.trim(),
+							selBeh.value, selFmt.value, selTarget.value,
+							inpOrder.value.trim(), inpIv.value.trim(), '1'
+						).then(function (r) {
+							if (!r || !r.ok) {
+								errNode.textContent = (r && r.error) || '添加失败';
+								return;
+							}
+							ui.hideModal();
+							ui.addNotification(null, E('p', {},
+								'已添加「' + r.name + '」，内核按间隔自动拉取'), 'info');
+							self.refreshRulesets();
+							self.refresh();
+						}).catch(function (e) { errNode.textContent = '' + e; });
+					}
+				}, '添加')
+			])
+		]);
 	},
 
 	doRuleToggle: function (id, enabled) {
@@ -1143,6 +1487,9 @@ return view.extend({
 	manageRow: function (s, p) {
 		var self = this;
 
+		/* 过滤表单挂在行内、默认收起：LuCI 的 showModal 是覆盖式的，
+		 * 在管理浮窗里再弹一层，关掉之后管理浮窗就回不来了。 */
+		var fbox = E('div', { 'class': 'udx-src-form', 'style': 'display:none' });
 		var acts = E('div', { 'class': 'udx-src-item-acts' });
 
 		acts.appendChild(E('button', {
@@ -1154,6 +1501,12 @@ return view.extend({
 			'class': 'btn cbi-button cbi-button-neutral udx-proxy-mini',
 			'click': function () { self.checkInline(s.sec, s.name); }
 		}, '检测源'));
+
+		/* 节点过滤：机场动辄两三百个节点，先在源上筛一道，节点表和测速都轻 */
+		acts.appendChild(E('button', {
+			'class': 'btn cbi-button cbi-button-neutral udx-proxy-mini',
+			'click': function () { self.filterInline(s, fbox); }
+		}, '节点过滤'));
 
 		acts.appendChild(E('button', {
 			'class': 'btn cbi-button udx-proxy-mini',
@@ -1181,6 +1534,17 @@ return view.extend({
 			chips.push(this.srcChip('更新', fmtTime(p.updated), 'is-dim'));
 		}
 
+		/* 过滤生效时明确标出来：节点少了一半时，用户要知道是机场变了还是被筛掉了 */
+		if (s.filter || s.exclude) {
+			var ftxt = [];
+			if (s.filter) ftxt.push('保留 ' + s.filter);
+			if (s.exclude) ftxt.push('排除 ' + s.exclude);
+			chips.push(E('span', {
+				'class': 'udx-src-chip is-dim',
+				'title': ftxt.join('；')
+			}, '过滤 · ' + ftxt.join('；')));
+		}
+
 		return E('div', { 'class': 'udx-src-item' + (s.enabled ? '' : ' is-off') }, [
 			E('div', { 'class': 'udx-src-item-hd' }, [
 				E('span', { 'class': 'udx-src-item-name' }, s.name),
@@ -1191,8 +1555,67 @@ return view.extend({
 			]),
 			E('div', { 'class': 'udx-src-item-url', 'title': s.url }, s.url),
 			E('div', { 'class': 'udx-src-chips' }, chips),
-			acts
+			acts,
+			fbox
 		]);
+	},
+
+	/* 行内「节点过滤」表单：两条正则，留空表示不过滤。 */
+	filterInline: function (s, box) {
+		var self = this;
+		box.textContent = '';
+		box.style.display = '';
+
+		var inpInc = E('input', {
+			'class': 'cbi-input-text',
+			'style': 'width:100%;font-family:monospace',
+			'placeholder': '只保留：HK|香港|JP|日本　（正则，留空=全要）',
+			'value': s.filter || ''
+		});
+		var inpExc = E('input', {
+			'class': 'cbi-input-text',
+			'style': 'width:100%;font-family:monospace',
+			'placeholder': '排除：过期|剩余|官网　（正则，留空=不排）',
+			'value': s.exclude || ''
+		});
+		var msg = E('div', { 'class': 'udx-src-msg' }, '');
+
+		var save = function () {
+			msg.textContent = '保存中…';
+			sourceOptsRPC(s.sec, inpInc.value.trim(), inpExc.value.trim())
+				.then(function (r) {
+					if (!r || !r.ok) {
+						msg.textContent = (r && r.error) || '保存失败';
+						return;
+					}
+					box.style.display = 'none';
+					box.textContent = '';
+					if (self.setMsg) self.setMsg('过滤已保存，内核重启后节点表生效');
+					self.doUpdate(s.sec);
+					self.refresh();
+				}).catch(function (e) { msg.textContent = '' + e; });
+		};
+
+		box.appendChild(E('div', { 'class': 'udx-src-form-h' }, '节点过滤'));
+		box.appendChild(E('label', {}, [
+			E('span', {}, '只保留（正则，留空=全要）'),
+			inpInc
+		]));
+		box.appendChild(E('label', {}, [
+			E('span', {}, '排除（正则，留空=不排）'),
+			inpExc
+		]));
+		box.appendChild(msg);
+		box.appendChild(E('div', { 'class': 'udx-src-form-acts' }, [
+			E('button', {
+				'class': 'btn cbi-button cbi-button-positive udx-proxy-mini',
+				'click': save
+			}, '保存过滤'),
+			E('button', {
+				'class': 'btn cbi-button udx-proxy-mini',
+				'click': function () { box.style.display = 'none'; }
+			}, '取消')
+		]));
 	},
 
 	/* 行内二次确认：比再弹一层 modal 稳，操作区和被删对象在同一个视觉块里 */

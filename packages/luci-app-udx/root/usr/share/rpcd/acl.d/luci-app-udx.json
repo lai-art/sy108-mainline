@@ -42,7 +42,12 @@
     "luci.udx.proxy": [
      "status",
      "logs",
-     "test"
+     "test",
+     "stat",
+     "settings",
+     "rules",
+     "rule_export",
+     "rulesets"
     ]
    },
    "uci": [
@@ -144,7 +149,19 @@
      "service",
      "add",
      "del",
-     "toggle"
+     "toggle",
+     "mode",
+     "settings_set",
+     "rule_add",
+     "rule_del",
+     "rule_toggle",
+     "rule_import",
+     "ruleset_add",
+     "ruleset_del",
+     "ruleset_toggle",
+     "ruleset_update",
+     "ruleset_order",
+     "source_opts"
     ]
    },
    "uci": [

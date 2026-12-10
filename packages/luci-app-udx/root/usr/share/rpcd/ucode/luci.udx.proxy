@@ -122,22 +122,29 @@ function sh(cmd) {
 }
 
 /* 从 uci 读订阅源列表。读 uci 而不是解析 config.yaml：禁用的源不会
- * 出现在生成的 YAML 里，但用户在界面上要能看到它、能重新启用。 */
+ * 出现在生成的 YAML 里，但用户在界面上要能看到它、能重新启用。
+ *
+ * 字段分隔改用「一行一字段、行首带标记」而不是 `|`：节点过滤是正则，
+ * 用户写 'HK|香港' 是常态，用竖线做分隔符会把整行串掉（2026-12-10 改）。 */
 function uci_sources() {
-	/* 脚本输出每行 sec|name|url|interval|enabled，避免在 ucode 里拼
-	 * 复杂 sed。段名只可能是 ASCII（生成规则保证），name/url 原样带出。
-	 * ucode 不支持数组 .join()，用显式循环拼字符串。 */
 	let parts = [
 		'for s in $(uci -q show mihomo 2>/dev/null | sed -n "s/^mihomo\\.\\([^.=]*\\)=source$/\\1/p"); do',
 		'  n=$(uci -q get mihomo.$s.name)',
 		'  u=$(uci -q get mihomo.$s.url)',
 		'  i=$(uci -q get mihomo.$s.interval)',
 		'  e=$(uci -q get mihomo.$s.enabled)',
+		'  f=$(uci -q get mihomo.$s.filter)',
+		'  x=$(uci -q get mihomo.$s.exclude)',
 		'  [ -n "$n" ] || n=$s',
-		'  [ -n "$u" ] || u=""',
 		'  [ -n "$i" ] || i=43200',
 		'  [ -n "$e" ] || e=0',
-		'  echo "$s|$n|$u|$i|$e"',
+		'  echo "@@$s"',
+		'  echo "@$n"',
+		'  echo "#$u"',
+		'  echo "I$i"',
+		'  echo "E$e"',
+		'  echo "F$f"',
+		'  echo "X$x"',
 		'done'
 	];
 	let script = '';
@@ -146,17 +153,130 @@ function uci_sources() {
 	writefile('/tmp/.udx-proxy-src.sh', script);
 	let raw = sh('/bin/sh /tmp/.udx-proxy-src.sh 2>/dev/null');
 
-	let out = [];
+	let out = [], cur = null;
 	for (let line in split(trim(raw), '\n')) {
-		let p = split(line, '|');
-		if (length(p) < 5) continue;
-		push(out, {
-			sec: p[0],
-			name: p[1],
-			url: p[2],
-			interval: +(p[3] ?? 43200),
-			enabled: p[4] == '1'
-		});
+		if (substr(line, 0, 2) == '@@') {
+			cur = { sec: substr(line, 2), name: '', url: '', interval: 43200,
+				enabled: false, filter: '', exclude: '' };
+			push(out, cur);
+			continue;
+		}
+		if (cur == null || line == '') continue;
+		let tag = substr(line, 0, 1);	/* 第一行若没匹配上段头，tag 即首字符 */
+		if (tag == '@') cur.name = substr(line, 1);
+		else if (tag == '#') cur.url = substr(line, 1);
+		else if (tag == 'I') {
+			let v = substr(line, 1);
+			cur.interval = (v == '') ? 43200 : +v;
+		}
+		else if (tag == 'E') cur.enabled = (substr(line, 1) == '1');
+		else if (tag == 'F') cur.filter = substr(line, 1);
+		else if (tag == 'X') cur.exclude = substr(line, 1);
+	}
+	return out;
+}
+
+/* 规则集的本地缓存文件：provider key 是 ruleset-<sec>，扩展名随 format 变。
+ * 界面要回答「拉了没有、多大、什么时候拉的」—— 规则集是远程文件，
+ * 没有这三个数就只能干等。一次 ls 拿全，别按条跑 shell。 */
+function rules_files() {
+	/* busybox 的 date 不一定带 -r：先试 stat -c %Y，拿不到再退 date -r */
+	let stamp = 'stat -c %Y "$f" 2>/dev/null || date -r "$f" +%s 2>/dev/null || echo 0';
+	let script = [
+		'for f in /etc/mihomo/rules/ruleset-*; do',
+		'  [ -f "$f" ] || continue',
+		'  b=$(basename "$f")',
+		'  echo "@$(echo "$b" | sed "s/\\.[^.]*$//")"',
+		'  echo "S$(wc -c < "$f" 2>/dev/null || echo 0)"',
+		'  echo "T$(' + stamp + ')"',
+		'done'
+	];
+	let body = '';
+	for (let k = 0; k < length(script); k++) body += script[k] + '\n';
+	writefile('/tmp/.udx-proxy-rsfiles.sh', body);
+
+	let out = {}, cur = null;
+	let raw = sh('/bin/sh /tmp/.udx-proxy-rsfiles.sh 2>/dev/null');
+	for (let line in split(trim(raw), '\n')) {
+		if (substr(line, 0, 1) == '@') {
+			cur = { size: 0, mtime: 0 };
+			out[substr(line, 1)] = cur;
+			continue;
+		}
+		if (cur == null) continue;
+		if (substr(line, 0, 1) == 'S') {
+			let v = substr(line, 1);
+			cur.size = (v == '') ? 0 : +v;
+		}
+		else if (substr(line, 0, 1) == 'T') {
+			let v = substr(line, 1);
+			cur.mtime = (v == '') ? 0 : +v;
+		}
+	}
+	return out;
+}
+
+/* 规则集列表，同样一行一字段。order 是匹配顺序，越小越靠前。 */
+function uci_rulesets() {
+	let parts = [
+		'for s in $(uci -q show mihomo 2>/dev/null | sed -n "s/^mihomo\\.\\([^.=]*\\)=ruleset$/\\1/p"); do',
+		'  n=$(uci -q get mihomo.$s.name)',
+		'  u=$(uci -q get mihomo.$s.url)',
+		'  b=$(uci -q get mihomo.$s.behavior)',
+		'  f=$(uci -q get mihomo.$s.format)',
+		'  i=$(uci -q get mihomo.$s.interval)',
+		'  t=$(uci -q get mihomo.$s.target)',
+		'  o=$(uci -q get mihomo.$s.order)',
+		'  e=$(uci -q get mihomo.$s.enabled)',
+		'  [ -n "$n" ] || n=$s',
+		'  [ -n "$b" ] || b=domain',
+		'  [ -n "$f" ] || f=yaml',
+		'  [ -n "$i" ] || i=86400',
+		'  [ -n "$t" ] || t=PROXY',
+		'  [ -n "$o" ] || o=50',
+		'  [ -n "$e" ] || e=1',
+		'  echo "@@$s"',
+		'  echo "@$n"',
+		'  echo "#$u"',
+		'  echo "B$b"',
+		'  echo "M$f"',
+		'  echo "I$i"',
+		'  echo "T$t"',
+		'  echo "O$o"',
+		'  echo "E$e"',
+		'done'
+	];
+	let script = '';
+	for (let k = 0; k < length(parts); k++) script += parts[k] + '\n';
+
+	writefile('/tmp/.udx-proxy-rs.sh', script);
+	let raw = sh('/bin/sh /tmp/.udx-proxy-rs.sh 2>/dev/null');
+
+	let out = [], cur = null;
+	for (let line in split(trim(raw), '\n')) {
+		if (substr(line, 0, 2) == '@@') {
+			cur = { sec: substr(line, 2), name: '', url: '', behavior: 'domain',
+				format: 'yaml', interval: 86400, target: 'PROXY', order: 50,
+				enabled: true };
+			push(out, cur);
+			continue;
+		}
+		if (cur == null || line == '') continue;
+		let tag = substr(line, 0, 1);
+		if (tag == '@') cur.name = substr(line, 1);
+		else if (tag == '#') cur.url = substr(line, 1);
+		else if (tag == 'B') cur.behavior = substr(line, 1);
+		else if (tag == 'M') cur.format = (substr(line, 1) == '') ? 'yaml' : substr(line, 1);
+		else if (tag == 'I') {
+			let v = substr(line, 1);
+			cur.interval = (v == '') ? 86400 : +v;
+		}
+		else if (tag == 'T') cur.target = (substr(line, 1) == '') ? 'PROXY' : substr(line, 1);
+		else if (tag == 'O') {
+			let v = substr(line, 1);
+			cur.order = (v == '') ? 50 : +v;
+		}
+		else if (tag == 'E') cur.enabled = (substr(line, 1) == '1');
 	}
 	return out;
 }
@@ -230,6 +350,12 @@ function validName(name) {
 	return match(name, /^[A-Za-z0-9_-]{1,32}$/) != null;
 }
 
+/* 规则集段名是自动生成的 `rs_<名字或时间戳>`，比普通段名长 3 个字符，
+ * 用 validName 的 32 上限会把「名字本身就 30 个字母」的规则集挡在门外。 */
+function validSec(sec) {
+	return match(sec, /^[A-Za-z0-9_-]{1,40}$/) != null;
+}
+
 /* 显示名校验：允许中文，只挡掉会把写 uci 的那行 shell 弄崩的字符。
  *
  * 为什么不能直接拿显示名当段名：uci 段名只接受 ASCII，而 mihomo-gen 又
@@ -237,9 +363,9 @@ function validName(name) {
  * 这两处都会断，所以显示名单独存 option name，段名另生成。 */
 function validLabel(label) {
 	if (length(label) > 32) return false;
-	/* 单引号会截断 uci set 用的单引号串；反斜杠和换行会把脚本行撕开；
-	 * 竖线是 uci_sources() 回传时的字段分隔符，混进去会串行 */
-	if (match(label, /['"\\\n\r\t|]/) != null) return false;
+	/* 单引号会截断 uci set 用的单引号串；反斜杠和换行会把脚本行撕开。
+	 * 竖线原本也挡（那时拿它当字段分隔符），改成「一行一字段」后不再需要。 */
+	if (match(label, /['"\\\n\r\t]/) != null) return false;
 	return true;
 }
 
@@ -269,6 +395,21 @@ const RULE_TYPES = {
 const RULE_TARGETS = {
 	'DIRECT': 1, 'PROXY': 1, 'REJECT': 1, '自动选择': 1, '手动选择': 1
 };
+
+/* 规则集可用的去向：比自定义规则多两个 —— REJECT-DROP 让连接静默丢弃
+ * （广告/追踪域名用这个，比 REJECT 少一次回包），PASS 留作放行占位。 */
+const RULE_TARGET_EXT = {
+	'DIRECT': 1, 'PROXY': 1, 'REJECT': 1, 'REJECT-DROP': 1, 'PASS': 1,
+	'自动选择': 1, '手动选择': 1
+};
+
+/* 节点过滤表达式：正则，允许 | 分组，长度封顶 200。
+ * 挡住引号与反斜杠 —— 它会原样进 uci、再原样进 YAML 单引号串。 */
+function validFilter(s) {
+	if (length(s) > 200) return false;
+	if (match(s, /['"\\\n\r\t]/) != null) return false;
+	return true;
+}
 
 function uciGet(key) {
 	return trim(sh("uci -q get 'mihomo." + key + "' 2>/dev/null"));
@@ -320,6 +461,15 @@ function uciRun(lines) {
 		if (substr(ln, 0, 4) == 'del ') {
 			let p = split(ln, ' ');
 			body += "uci -q delete 'mihomo." + p[2] + "'\n";
+			continue;
+		}
+
+		if (substr(ln, 0, 9) == 'deloption') {
+			/* `deloption <sec>.<opt>`：把 option 整条删掉而不是置空。
+			 * 置空会在 uci 里留下 filter=''，gen 依然会写 `filter: ''`，
+			 * 内核把空正则当成「全不匹配」，节点表直接空掉。 */
+			let path = trim(substr(ln, 9));
+			if (path != '') body += "uci -q delete 'mihomo." + path + "' 2>/dev/null\n";
 			continue;
 		}
 
@@ -608,6 +758,7 @@ const methods = {
 				version: null,
 				providers: [],
 				sources: uci_sources(),
+				rulesets: uci_rulesets(),
 				now: null,
 				nodes: [],
 				alive: 0,
@@ -1336,6 +1487,193 @@ const methods = {
 				out += x.type + ',' + x.value + ',' + x.target + '\n';
 			}
 			return { ok: true, text: out };
+		}
+	},
+
+	/* ---------- 规则集（远程分流表） ---------- */
+	rulesets: {
+		call: function() {
+			return { ok: true, rulesets: uci_rulesets(), files: rules_files() };
+		}
+	},
+
+	/* 添加规则集：写 uci → 重建配置。
+	 * 不做「先拉一遍」的探测：规则集文件动辄几 MB，入站时拉一遍纯浪费流量，
+	 * 内核自己按 interval 拉，拉不到就沿用旧文件、不影响已有分流。 */
+	ruleset_add: {
+		args: { name: '', url: '', behavior: 'domain', format: 'yaml',
+			target: 'REJECT', order: '10', interval: '86400', enabled: '1' },
+		call: function(req) {
+			let a = req.args;
+			let label = trim(a.name ?? '');
+			let url = trim(a.url ?? '');
+			let bh = trim(a.behavior ?? 'domain');
+			let fmt = trim(a.format ?? 'yaml');
+			let tar = trim(a.target ?? 'REJECT');
+			let iv = +trim(a.interval ?? '86400');
+			let ord = +trim(a.order ?? '10');
+			let en = (a.enabled ?? '1') == '0' ? '0' : '1';
+
+			if (label == '') return { ok: false, error: '规则集名称不能为空' };
+			if (!validLabel(label))
+				return { ok: false, error: '名称不能超过 32 个字符，且不能包含引号、反斜杠或换行' };
+			if (url == '' || !validUrl(url))
+				return { ok: false, error: 'URL 必须以 http:// 或 https:// 开头' };
+			if (match(url, /["\\\n\r$`]/) != null)
+				return { ok: false, error: 'URL 里不能包含引号、反斜杠、$ 或反引号' };
+			if (bh != 'domain' && bh != 'ipcidr' && bh != 'classical')
+				return { ok: false, error: 'behavior 只能是 domain / ipcidr / classical' };
+			if (fmt != 'yaml' && fmt != 'text' && fmt != 'mrs')
+				return { ok: false, error: 'format 只能是 yaml / text / mrs' };
+			/* mrs 是二进制规则包，只有域名表和 IP 段两种行为 */
+			if (fmt == 'mrs' && bh == 'classical')
+				return { ok: false, error: 'mrs 格式只支持 domain 或 ipcidr' };
+			if (RULE_TARGET_EXT[tar] == null)
+				return { ok: false, error: '去向只能是 REJECT / DIRECT / PROXY / 自动选择 / 手动选择' };
+			if (!(iv >= 0) || iv > 604800) iv = 86400;
+			if (!(ord >= 1) || ord > 999) ord = 10;
+
+			let exist = uci_rulesets();
+			for (let i = 0; i < length(exist); i++)
+				if (exist[i].name == label)
+					return { ok: false, error: '同名规则集已存在：' + label };
+
+			/* 段名固定加 rs_ 前缀：避免和 source / rule / 内置段（dns、settings）撞名 */
+			let sec = 'rs_' + (validName(label) ? label : substr(sprintf('%08x', time()), 0, 8));
+			if (trim(sh("uci -q get 'mihomo." + sec + "' 2>/dev/null")) != '')
+				return { ok: false, error: '名称「' + label + '」已被占用，请换一个' };
+
+			let parts = [
+				'uci -q set mihomo.' + sec + '=ruleset',
+				"uci set mihomo." + sec + ".name='" + label + "'",
+				'uci set mihomo.' + sec + '.url="' + url + '"',
+				'uci set mihomo.' + sec + '.behavior=' + bh,
+				'uci set mihomo.' + sec + '.format=' + fmt,
+				'uci set mihomo.' + sec + '.target=' + tar,
+				'uci set mihomo.' + sec + '.order=' + ord,
+				'uci set mihomo.' + sec + '.interval=' + iv,
+				'uci set mihomo.' + sec + '.enabled=' + en,
+				'uci commit mihomo'
+			];
+			let body = '';
+			for (let k = 0; k < length(parts); k++) body += parts[k] + '\n';
+			writefile('/tmp/.udx-proxy-rs-add.sh', body);
+			let r = sh('/bin/sh /tmp/.udx-proxy-rs-add.sh 2>&1');
+			if (trim(r) != '') return { ok: false, error: r };
+
+			let msg = rebuild();
+			if (match(msg, /失败/) != null)
+				return { ok: false, error: '配置未通过校验：' + msg, rebuild: msg };
+			return { ok: true, name: label, sec: sec, rebuild: msg };
+		}
+	},
+
+	ruleset_del: {
+		args: { name: '' },
+		call: function(req) {
+			let sec = trim(req.args.name ?? '');
+			if (!validSec(sec)) return { ok: false, error: '规则集标识非法' };
+			if (uciGet(sec) != 'ruleset')
+				return { ok: false, error: '不是规则集标识' };
+
+			let err = uciRun(['del rule ' + sec]);
+			if (err != '') return { ok: false, error: err };
+			/* 顺手删掉内核已经落盘的规则文件，否则换个同名规则集会读到旧内容 */
+			sh('rm -f /etc/mihomo/rules/ruleset-' + sec + '.* 2>/dev/null');
+
+			let msg = rebuild();
+			if (match(msg, /失败/) != null)
+				return { ok: false, error: '配置未通过校验：' + msg, rebuild: msg };
+			return { ok: true, name: sec, rebuild: msg };
+		}
+	},
+
+	ruleset_toggle: {
+		args: { name: '', enabled: '1' },
+		call: function(req) {
+			let sec = trim(req.args.name ?? '');
+			let en = (req.args.enabled ?? '1') == '0' ? '0' : '1';
+			if (!validSec(sec)) return { ok: false, error: '规则集标识非法' };
+			if (uciGet(sec) != 'ruleset')
+				return { ok: false, error: '不是规则集标识' };
+
+			let err = uciRun(['set ' + sec + '.enabled=' + en]);
+			if (err != '') return { ok: false, error: err };
+
+			let msg = rebuild();
+			if (match(msg, /失败/) != null)
+				return { ok: false, error: '配置未通过校验：' + msg, rebuild: msg };
+			return { ok: true, name: sec, enabled: (en == '1'), rebuild: msg };
+		}
+	},
+
+	/* 改 order：规则集之间的先后顺序。只动这一条，不重排其他的。 */
+	ruleset_order: {
+		args: { name: '', order: '10' },
+		call: function(req) {
+			let sec = trim(req.args.name ?? '');
+			let ord = +trim(req.args.order ?? '10');
+			if (!validSec(sec)) return { ok: false, error: '规则集标识非法' };
+			if (uciGet(sec) != 'ruleset')
+				return { ok: false, error: '不是规则集标识' };
+			if (!(ord >= 1) || ord > 999)
+				return { ok: false, error: '顺序必须是 1~999' };
+
+			let err = uciRun(['set ' + sec + '.order=' + ord]);
+			if (err != '') return { ok: false, error: err };
+
+			let msg = rebuild();
+			if (match(msg, /失败/) != null)
+				return { ok: false, error: '配置未通过校验：' + msg, rebuild: msg };
+			return { ok: true, name: sec, order: ord, rebuild: msg };
+		}
+	},
+
+	/* 立即拉一次规则集（mihomo 的规则 provider 走 /providers/rules/<name>） */
+	ruleset_update: {
+		args: { name: '' },
+		call: function(req) {
+			let sec = trim(req.args.name ?? '');
+			if (!validSec(sec)) return { ok: false, error: '规则集标识非法' };
+			if (uciGet(sec) != 'ruleset')
+				return { ok: false, error: '不是规则集标识' };
+			if (trim(sh("uci -q get 'mihomo." + sec + ".enabled'")) == '0')
+				return { ok: false, error: '这条规则集已禁用，先启用再更新' };
+			if (!running())
+				return { ok: false, error: '内核没在运行，先在左边点「启动」' };
+
+			let r = api('/providers/rules/ruleset-' + sec, 'PUT', null, 20);
+			return { ok: r.ok, error: r.ok ? null : explainErr(r.error) };
+		}
+	},
+
+	/* 订阅源的节点过滤：filter 只保留命中项，exclude 排除命中项，
+	 * 都是正则，多条用 | 分隔。空串 = 不过滤（清掉该 option）。 */
+	source_opts: {
+		args: { name: '', filter: '', exclude: '' },
+		call: function(req) {
+			let sec = trim(req.args.name ?? '');
+			let inc = trim(req.args.filter ?? '');
+			let exc = trim(req.args.exclude ?? '');
+			if (!validName(sec)) return { ok: false, error: '订阅源标识非法' };
+			if (uciGet(sec) != 'source')
+				return { ok: false, error: '不是订阅源标识' };
+			if (!validFilter(inc)) return { ok: false, error: '保留规则不能超过 200 字符，且不能包含引号或反斜杠' };
+			if (!validFilter(exc)) return { ok: false, error: '排除规则不能超过 200 字符，且不能包含引号或反斜杠' };
+
+			let lines = [];
+			if (inc == '') push(lines, 'deloption ' + sec + '.filter');
+			else push(lines, 'set ' + sec + '.filter=' + inc);
+			if (exc == '') push(lines, 'deloption ' + sec + '.exclude');
+			else push(lines, 'set ' + sec + '.exclude=' + exc);
+
+			let err = uciRun(lines);
+			if (err != '') return { ok: false, error: err };
+
+			let msg = rebuild();
+			if (match(msg, /失败/) != null)
+				return { ok: false, error: '配置未通过校验：' + msg, rebuild: msg };
+			return { ok: true, name: sec, filter: inc, exclude: exc, rebuild: msg };
 		}
 	}
 };

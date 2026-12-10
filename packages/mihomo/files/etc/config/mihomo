@@ -50,6 +50,29 @@ config dns 'dns'
 # 	option url 'https://example.com/sub.yaml'
 # 	option interval '43200'
 # 	option enabled '1'
+#
+# 节点过滤（可选）：机场动辄两三百个节点，先让内核在载入时筛，界面上的
+# 列表、测速、切换都跟着变干净。正则写法，多个关键词用 | 分隔。
+# 	option filter 'HK|香港|JP|日本'      # 只保留命中这些关键词的节点
+# 	option exclude '过期|剩余|官网'      # 排除命中这些关键词的节点
+
+# ---------- 规则集 ----------
+# 远程分流表（Clash rule-provider 格式），由界面「规则集」维护。
+# 排序：order 越小越先匹配；自定义分流规则永远排在最前面。
+# behavior: domain（域名表）/ ipcidr（IP 段）/ classical（混合）
+# format:   yaml / text / mrs（mrs 只支持 domain 与 ipcidr）
+# interval: 秒，0 表示只用手上的缓存文件，不再联网更新
+# target:   REJECT / DIRECT / PROXY / 代理组名
+#
+# config ruleset 'ads'
+# 	option name '广告拦截'
+# 	option url 'https://example.com/category-ads-all.yaml'
+# 	option behavior 'domain'
+# 	option format 'yaml'
+# 	option interval '86400'
+# 	option target 'REJECT'
+# 	option order '10'
+# 	option enabled '0'
 
 # ---------- 自定义分流 ----------
 # 界面「分流规则」里加进来的条目。示例（默认注释掉）：

@@ -20,6 +20,10 @@ OUT="${1:-/etc/mihomo/config.yaml}"
 TMP="${OUT}.new"
 CONF_DIR=$(dirname "$OUT")
 
+# 远程规则集/订阅都往这两个目录落盘；目录不存在时内核报 "no such file"
+# 并放弃下载，界面上就是「加了规则集但一直没生效」。
+mkdir -p "$CONF_DIR/rules" "$CONF_DIR/providers" 2>/dev/null || true
+
 log() { logger -t mihomo-gen "$*" 2>/dev/null || true; }
 die() { echo "mihomo-gen: $*" >&2; log "$*"; exit 1; }
 
@@ -180,6 +184,10 @@ echo "proxy-providers:"
 for sec in $PROV_LIST; do
 	url=$(uci -q get "mihomo.$sec.url")
 	iv=$(u "$sec.interval" 43200)
+	# filter / exclude：机场动辄两三百个节点，先让内核在载入时筛，
+	# 前端列表、测速、切换都跟着变干净。空值不输出，保持老配置行为。
+	inc=$(u "$sec.filter" '')
+	exc=$(u "$sec.exclude" '')
 	cat <<PROV
   $sec:
     type: http
@@ -194,6 +202,10 @@ for sec in $PROV_LIST; do
       lazy: true
       timeout: 5000
 PROV
+	# YAML 单引号包裹：过滤表达式里常出现 * ? [ ] # :，
+	# 裸写会被 YAML 当通配符/数组/注释。表达式内已挡掉单引号。
+	[ -n "$inc" ] && printf "    filter: '%s'\n" "$inc"
+	[ -n "$exc" ] && printf "    exclude-filter: '%s'\n" "$exc"
 done
 
 # ---------- proxy-groups ----------
@@ -233,6 +245,42 @@ cat <<'GROUPS3'
 GROUPS3
 for sec in $PROV_LIST; do echo "  - $sec"; done
 
+# ---------- 规则集（uci: config ruleset） ----------
+# 每段对应一个 rule-provider + 一条 RULE-SET。字段：
+#   url / behavior(domain|ipcidr|classical) / format(yaml|text|mrs)
+#   interval(秒, 0=只用手上的文件) / target(REJECT|DIRECT|PROXY|组名) / order / enabled
+# 用临时文件收集后用 sort -n 排，别在 shell 里手排（段名不是数字）。
+RS_TMP="${TMP}.rulesets"
+: > "$RS_TMP"
+for sec in $(uci -q show mihomo 2>/dev/null | sed -n "s/^mihomo\.\([^.=]*\)=ruleset$/\1/p"); do
+	[ "$(u "$sec.enabled" 1)" = "1" ] || continue
+	# 段名撞上内置表会让两个 rule-provider 同名，后写的覆盖先写的
+	[ "$sec" = "cn-domain" ] && continue
+	rsurl=$(uci -q get "mihomo.$sec.url")
+	[ -n "$rsurl" ] || continue
+	rsbh=$(u "$sec.behavior" domain)
+	case "$rsbh" in domain|ipcidr|classical) ;; *) rsbh=domain ;; esac
+	rsfmt=$(u "$sec.format" yaml)
+	case "$rsfmt" in yaml|text|mrs) ;; *) rsfmt=yaml ;; esac
+	# mihomo 的 mrs 只有 domain / ipcidr 两种 behavior，classical 退回 domain，
+	# 否则内核加载时报 "unsupported behavior" 并整个规则集失效。
+	if [ "$rsfmt" = "mrs" ] && [ "$rsbh" = "classical" ]; then
+		rsbh=domain
+	fi
+	rsiv=$(u "$sec.interval" 86400)
+	rstar=$(u "$sec.target" PROXY)
+	# 目标里带逗号会破坏规则行字段，跳过（界面已校验，这里兜底）
+	case "$rstar" in *,*) continue ;; esac
+	rsord=$(u "$sec.order" 50)
+	case "$rsord" in ''|*[!0-9]*) rsord=50 ;; esac
+	printf '%s %s %s %s %s %s %s\n' \
+		"$rsord" "$sec" "$rsurl" "$rsbh" "$rsfmt" "$rsiv" "$rstar" >> "$RS_TMP"
+done
+# uci 的段顺序是定义顺序，不是 order。这里真按 order 排一次。
+if [ -s "$RS_TMP" ]; then
+	sort -n -o "$RS_TMP" "$RS_TMP"
+fi
+
 # ---------- rule-providers ----------
 cat <<'RP'
 
@@ -246,6 +294,28 @@ rule-providers:
     behavior: classical
     path: ./rules/cn-domain.txt
 RP
+
+# 远程规则集：内核按 interval 自己拉，落盘到 ./rules/，断网时用旧文件。
+if [ -s "$RS_TMP" ]; then
+	echo ""
+	echo "  # 用户启用的远程规则集（界面「规则集」里维护）"
+	while read -r rsord sec rsurl rsbh rsfmt rsiv rstar; do
+		case "$rsfmt" in
+			text) ext=txt ;;
+			mrs) ext=mrs ;;
+			*) ext=yaml ;;
+		esac
+		cat <<RS
+  ruleset-$sec:
+    type: http
+    behavior: $rsbh
+    format: $rsfmt
+    url: $rsurl
+    path: ./rules/ruleset-$sec.$ext
+    interval: $rsiv
+RS
+	done < "$RS_TMP"
+fi
 
 # ---------- rules ----------
 cat <<'RULES'
@@ -281,16 +351,27 @@ if [ -n "$CUSTOM" ]; then
 	done
 fi
 
-# 3) 国内域名直连表
+# 3) 用户启用的规则集：顺序由界面里的 order 决定，全部排在自定义规则之后、
+#    国内直连表之前 —— 广告拦截要能盖住「国外站点走代理」，而国内直连表
+#    仍然最后兜底，避免把 .cn 站点也送去代理。
+if [ -s "$RS_TMP" ]; then
+	echo "# 3) 规则集（界面「规则集」里维护，按 order 从小到大）"
+	while read -r rsord sec rsurl rsbh rsfmt rsiv rstar; do
+		echo "- RULE-SET,ruleset-$sec,$rstar"
+	done < "$RS_TMP"
+fi
+
+# 4) 国内域名直连表
 cat <<'RULES2'
-# 3) 3328 条国内域名（.cn 全量 + 主流站点），命中即直连，不耗代理流量
+# 4) 3328 条国内域名（.cn 全量 + 主流站点），命中即直连，不耗代理流量
 - RULE-SET,cn-domain,DIRECT
 - DOMAIN-SUFFIX,cn,DIRECT
-# 4) 其余全部走代理
+# 5) 其余全部走代理
 - MATCH,PROXY
 RULES2
 
 } > "$TMP"
+rm -f "$RS_TMP"
 
 # ---------- 5. 校验后落盘 ----------
 if [ -x /usr/bin/mihomo ] && /usr/bin/mihomo -t -d "$CONF_DIR" -f "$TMP" >/dev/null 2>&1; then
