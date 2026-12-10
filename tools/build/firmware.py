@@ -119,6 +119,14 @@ if a.kernel_only:
     # Kernel only: the rootfs is identical between roles, only Image + DTB
     # differ. Entering `target/linux/compile` directly keeps the second role
     # from paying for a full image build it would never flash.
+    #
+    # `target/linux/compile` alone assumes staging_dir/toolchain-* already has
+    # aarch64-openwrt-linux-musl-gcc; `make world` normally builds it first.
+    # run #200 的 HOST 内核就是撞在这上面：
+    #   scripts/Kconfig.include:40: C compiler 'aarch64-openwrt-linux-musl-gcc' not found
+    # 缓存命中时 toolchain 跟着整棵树恢复，缓存未命中（tools/** 一改就变 key）
+    # 就必然缺。显式补 toolchain/install，已装好时是秒过的空转。
+    run(['make', f'-j{a.jobs}', 'V=s', 'toolchain/install', *common])
     run(['make', f'-j{a.jobs}', 'V=s', 'target/linux/compile', *common])
     kernel = tree / f'build_dir/target-aarch64_cortex-a55_musl/linux-sprd_udx710/linux-{lock["version"]}'
     if not kernel.is_dir():
