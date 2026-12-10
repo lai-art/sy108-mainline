@@ -94,3 +94,19 @@
 - CI：main 任务先编 host 内核再编主镜像；新增"Verify HOST kernel"硬门禁（DHTB 头、≤108 LEB、DTB `dr_mode=host`、内核配置里 `MT7921U/MAC80211/CFG80211/R8152/AX88179` 齐全、staging 与产物逐字节一致）。
 - CI：缓存失效口径把 `patches-7.3-host/*.patch` 也算进去，避免 host 补丁改了却复用旧内核树。
 - CI：`wifi-host` 分支不再单独构建（能力已并入 main），产物前缀统一 `sy108`。
+
+### 8.1 CI #195 / #196 的构建失败（根因 + 门禁）
+
+- 现象：`build-main` 在 "Build main firmware" 挂了 50m37s，`build-recovery` 却是绿的。recovery 不装 `udx-cellular`，所以问题只可能在这个包。
+- 根因：`build-native.sh` 的默认 `CFLAGS` 是 `-Os -Wall -Wextra -Werror`，而短信重构（`b93d425`）引入的 `sms_history.c` 有两处硬伤：
+  - 用了 `PTHREAD_MUTEX_INITIALIZER` / `pthread_mutex_lock` / `pthread_mutex_unlock`，却没有 `#include <pthread.h>` → 声明缺失，`-Werror` 直接中断；
+  - `sms_page(struct controller *c, ...)` 的 `c` 没用到 → `-Werror=unused-parameter`。
+- 定位方式：远端日志取不到（`/actions/runs/*/logs` 403、jobs API 限流），改为**本地复现**——在 Linux 上拉 libubox / ubus / uci 真实头文件，用同一套 `-Os -Wall -Wextra -Werror` 逐文件编译，报出的正是这三条 error，与 CI 断点对得上。
+- 修法：补 `#include <pthread.h>`，`sms_page` 首行加 `(void)c;`。
+- 新增门禁：`tools/check/native-syntax.sh` + CI job `native-syntax`（`build` 需 `needs: [meta, lint]`）。两分钟出结论，失败就不浪费 4 小时的整机构建。脚本要点：
+  - 自动克隆 `openwrt/{libubox,ubus,uci}` 取头文件（也支持 `--headers DIR` 复用），`uci_config.h` 给空桩；
+  - 关掉 glibc fortify（`-U_FORTIFY_SOURCE`）：目标系统是 musl，没有 `__builtin___snprintf_chk`，`voice.c` 的 `format-truncation`、`service.c` 的 `write unused-result` 都是 glibc 专有假阳性，#193 绿也印证 musl 不触发；
+  - 不全局加 `-D_GNU_SOURCE`（cellular 自己 `#define`，重复定义会 `redefined` 报错），只对 `udx-cpnv` 单独传；
+  - 覆盖两个带 `-Werror` 的包：`udx-cellular`（27 个源文件）、`udx-cpnv`（27 个），合计 54 个。
+- 实测：未修复的 `sms_history.c` 跑一次 → 1/54 失败，报错原文与 CI 一致；修复后 54/54 通过。
+

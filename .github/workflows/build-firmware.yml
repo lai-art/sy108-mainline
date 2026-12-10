@@ -65,8 +65,26 @@ jobs:
             echo "build_id=auto" >> "$GITHUB_OUTPUT"
           fi
 
+  # 便宜的先行门禁：-Werror 包只做语法检查，两分钟出结论。
+  # 光靠整机构建的话，少一个 #include 也要等 40~60 分钟，日志还未必取得到
+  # （CI #195/#196 就是这样耗掉的）。失败就挡住 build，别浪费四位数的构建分钟。
+  lint:
+    name: native-syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install headers (openssl / json-c / alsa / lz4)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            gcc libssl-dev libjson-c-dev libasound2-dev liblz4-dev
+      - name: Compile-check -Werror packages
+        run: sh tools/check/native-syntax.sh
+
   build:
-    needs: meta
+    needs: [meta, lint]
     name: build-${{ matrix.profile }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 240
