@@ -20,6 +20,12 @@ console_instance() {
 }
 
 start_service() {
+	# The HOST kernel has no UDC at all (CONFIG_USB_DWC3_HOST=y), so there is
+	# nothing to bind a gadget function to. The usbmgmt bridge and its DHCP
+	# pool are created by 90-udx-usb and served by netifd/dnsmasq either way,
+	# and a plugged adapter is bridged into it by 50-udx-usb-lan. Skip the
+	# gadget part quietly instead of failing the service on every host boot.
+	[ -e /sys/class/udc/29100000.usb ] || return 0
 	/usr/libexec/udx-usb-gadget start || return $?
 	console_instance
 }
@@ -36,5 +42,6 @@ status_service() {
 }
 
 stop_service() {
+	[ -e /sys/class/udc/29100000.usb ] || return 0
 	/usr/libexec/udx-usb-gadget stop
 }

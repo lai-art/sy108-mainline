@@ -1,0 +1,11 @@
+config sy108_usbmode 'state'
+	# The kernel actually booted. Written by /usr/libexec/sy108-usbmode after a
+	# successful kernel swap, never edited by hand.
+	option mode 'device'
+	# Boot-time probe. 0 means "stay in the mode above until someone asks".
+	option auto '1'
+	# event   - only try host when the board MCU reports a real notification
+	# timeout - try host whenever nothing enumerates the gadget (historical)
+	option trigger 'timeout'
+	# Host boots with an empty port before auto gives up and stays device.
+	option max_empty_host '2'

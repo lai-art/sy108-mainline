@@ -13,10 +13,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 from workspace import PROJECT, OUT, OPENWRT, run
 
 p = argparse.ArgumentParser(description=__doc__)
-p.add_argument('profile', choices=('main', 'recovery'))
+p.add_argument('profile', choices=('main', 'recovery', 'host'))
 p.add_argument('--jobs', type=int, default=6)
 p.add_argument('--configure-only', action='store_true')
+# The HOST kernel is a second, static-role kernel for the same rootfs. It only
+# needs Image + DTB, so `host --kernel-only` stops after target/linux/compile
+# instead of packaging another rootfs nobody flashes.
+p.add_argument('--kernel-only', action='store_true')
 a = p.parse_args()
+if a.kernel_only and a.profile != 'host':
+    raise SystemExit('--kernel-only is only meaningful for the host profile')
 tree = OPENWRT
 # A reused build tree may still contain the retired SY108 LuCI patch.
 # Verify the upstream views before packaging the independent extension.
@@ -25,11 +31,27 @@ subprocess.run([
     'modules/luci-mod-system/htdocs/luci-static/resources/view/system/flash.js',
     'modules/luci-mod-system/htdocs/luci-static/resources/view/system/reboot.js',
 ], check=True)
+host_patches = PROJECT / 'integration/openwrt/target/linux/sprd/udx710/patches-7.3-host'
+# copytree(dirs_exist_ok) overwrites but never deletes. A HOST build in this
+# same tree leaves 900-usb-host.patch behind, and the next main build would
+# silently compile a host kernel with the widget role. Drop them first.
+for stale in host_patches.glob('*.patch'):
+    (tree / 'target/linux/sprd/udx710/patches-7.3' / stale.name).unlink(missing_ok=True)
 shutil.copytree(
     PROJECT / 'integration/openwrt/target/linux/sprd',
     tree / 'target/linux/sprd',
     dirs_exist_ok=True,
 )
+if a.profile == 'host':
+    # Same source tree, two static roles: the variant kernel config plus the
+    # DTS override. Both live beside the device files so a diff makes the
+    # difference obvious.
+    shutil.copyfile(
+        PROJECT / 'integration/openwrt/target/linux/sprd/udx710/config-7.3-host',
+        tree / 'target/linux/sprd/udx710/config-7.3',
+    )
+    for patch in host_patches.glob('*.patch'):
+        shutil.copyfile(patch, tree / 'target/linux/sprd/udx710/patches-7.3' / patch.name)
 lock = json.loads((PROJECT / 'manifests/kernel.json').read_text())
 archive_path = Path(
     subprocess.check_output([sys.executable, str(PROJECT / 'tools/build/kernel-source.py')], text=True).strip()
@@ -54,13 +76,54 @@ common = [
     'BUILD_KEY=',
     f'SY108_BUILD_ID={build_id}',
 ]
-shutil.copyfile(PROJECT / f'configs/openwrt-{a.profile}.config', tree / '.config')
+config_profile = 'main' if a.profile == 'host' else a.profile
+shutil.copyfile(PROJECT / f'configs/openwrt-{config_profile}.config', tree / '.config')
 run(['make', 'defconfig', *common])
 if a.configure_only:
     raise SystemExit(0)
 # Build the feed host tool before the target image rule consumes it.
 run(['make', f'-j{a.jobs}', 'V=s', 'tools/install', *common])
 run(['make', f'-j{a.jobs}', 'V=s', 'package/feeds/sy108/sy108-image/host/compile', *common])
+if a.kernel_only:
+    # Kernel only: the rootfs is identical between roles, only Image + DTB
+    # differ. Entering `target/linux/compile` directly keeps the second role
+    # from paying for a full image build it would never flash.
+    run(['make', f'-j{a.jobs}', 'V=s', 'target/linux/compile', *common])
+    kernel = tree / f'build_dir/target-aarch64_cortex-a55_musl/linux-sprd_udx710/linux-{lock["version"]}'
+    if not kernel.is_dir():
+        candidates = list((tree / 'build_dir').glob(f'target-*/linux-sprd_udx710/linux-{lock["version"]}'))
+        if len(candidates) != 1:
+            raise RuntimeError('Missing or ambiguous built host kernel')
+        kernel = candidates[0]
+    output = OUT / 'images' / 'host'
+    output.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(kernel / 'arch/arm64/boot/Image', output / 'Image')
+    shutil.copyfile(kernel / '.config', output / 'kernel.config')
+    dtb = kernel / 'arch/arm64/boot/dts/sprd/udx710-sy108.dtb'
+    shutil.copyfile(dtb, output / 'board.dtb')
+    capsule = tree / 'staging_dir/host/share/sy108-image/tools/image/capsule.py'
+    subprocess.run([
+        sys.executable, str(capsule),
+        '--image', str(output / 'Image'),
+        '--dtb', str(output / 'board.dtb'),
+        '--target', 'openwrt',
+        '--output', str(output / 'kernel.bin'),
+    ], check=True)
+    subprocess.run([
+        sys.executable, str(PROJECT / 'tools/check/dt-role.py'),
+        '--profile', 'main', '--expect', 'host', str(output / 'board.dtb'),
+    ], check=True)
+    metadata = {
+        'profile': 'host',
+        'kernel': lock,
+        'component_commit': revision,
+        'integration_commit': revision,
+        'openwrt_commit': json.loads((PROJECT / 'manifests/openwrt.json').read_text())['upstream_commit'],
+        'build_id': build_id,
+    }
+    (output / 'build.json').write_text(json.dumps(metadata, indent=2) + '\n')
+    print(output)
+    raise SystemExit(0)
 bin_dir = tree / 'bin/targets/sprd/udx710'
 # Image outputs are profile-specific. Keep package/toolchain caches, but do not
 # let an earlier profile's firmware appear in this profile's checksums/listing.
@@ -68,6 +131,23 @@ if bin_dir.is_dir():
     for source in bin_dir.iterdir():
         if source.is_file():
             source.unlink()
+if a.profile == 'main':
+    # The HOST role is a second static kernel for the same rootfs. It is built
+    # first (`firmware.py host --kernel-only`) and staged into the files/
+    # overlay, so the one squashfs carries both kernels and the runtime switch
+    # never has to fetch anything. A missing host kernel is not fatal: the
+    # image still boots as device-only, it just cannot switch.
+    host_kernel = OUT / 'images' / 'host' / 'kernel.bin'
+    staged = tree / 'files/etc/sy108-kernels'
+    if host_kernel.is_file():
+        staged.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(host_kernel, staged / 'host.kernel')
+        print(f'staged host kernel: {host_kernel.stat().st_size} bytes')
+    else:
+        # Never ship the previous build's host kernel under a "device-only"
+        # warning: that kernel belongs to another source revision.
+        (staged / 'host.kernel').unlink(missing_ok=True)
+        print('warning: no host kernel built; image will be device-only')
 run(['make', f'-j{a.jobs}', 'V=s', *common])
 output = OUT / 'images' / a.profile
 output.mkdir(parents=True, exist_ok=True)

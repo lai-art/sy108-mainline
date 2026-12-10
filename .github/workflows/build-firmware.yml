@@ -170,6 +170,25 @@ jobs:
         run: |
           python3 tools/bootstrap.py
 
+      # The USB role is part of the DTB, so the image carries a second kernel
+      # for host mode. Build it first: the main build stages it into the
+      # rootfs files/ overlay, and only one squashfs is ever flashed. This is
+      # a kernel-only pass, no second rootfs.
+      - name: Build HOST kernel (dual-kernel staging)
+        if: matrix.profile == 'main'
+        run: |
+          set -o pipefail
+          python3 tools/build/firmware.py host --kernel-only --jobs 4 2>&1 | tee build-host-kernel.log
+
+      - name: Upload host-kernel log on failure
+        if: failure() && matrix.profile == 'main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_PREFIX }}-build-log-host-kernel-${{ env.BUILD_STAMP }}
+          path: build-host-kernel.log
+          retention-days: 7
+          if-no-files-found: warn
+
       - name: Build ${{ matrix.profile }} firmware
         run: |
           set -o pipefail

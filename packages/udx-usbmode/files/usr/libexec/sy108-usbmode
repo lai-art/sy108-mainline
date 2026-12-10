@@ -1,0 +1,118 @@
+#!/bin/sh
+# SY108 USB role is fixed per kernel (dr_mode in the DTB), so the only switch
+# that actually works is "write the other kernel into the UBI boot volume and
+# reboot". This script owns that operation; everything else (auto probe, CLI)
+# calls it.
+
+set -u
+
+DIR=/etc/sy108-kernels
+MARK=/etc/sy108-usb-mode
+BOOT_NAME=boot
+
+die() {
+	printf 'sy108-usbmode: %s\n' "$*" >&2
+	exit 1
+}
+
+vol_dev() {
+	local d
+	for d in /sys/class/ubi/ubi[0-9]*_[0-9]*; do
+		[ -r "$d/name" ] || continue
+		if [ "$(cat "$d/name")" = "$1" ]; then
+			printf '/dev/%s\n' "${d##*/}"
+			return 0
+		fi
+	done
+	return 1
+}
+
+mode_now() {
+	if [ -r "$MARK" ]; then
+		cat "$MARK"
+	else
+		echo device
+	fi
+}
+
+k_size() {
+	[ -s "$DIR/$1.kernel" ] && wc -c < "$DIR/$1.kernel" || echo 0
+}
+
+k_ok() {
+	[ -s "$DIR/$1.kernel" ] || return 1
+	[ "$(dd if="$DIR/$1.kernel" bs=4 count=1 2>/dev/null)" = "DHTB" ] || return 1
+}
+
+# The device kernel is never shipped in the image: the boot volume already
+# holds exactly the right bytes for the kernel that is running right now, so
+# dumping it once is both smaller and guaranteed to match this flash layout.
+ensure_device() {
+	[ -s "$DIR/device.kernel" ] && return 0
+	[ "$(mode_now)" = "device" ] ||
+		die "device.kernel missing while running host; reflash a device image first"
+	local vol
+	vol=$(vol_dev "$BOOT_NAME") || die "boot volume not found"
+	mkdir -p "$DIR"
+	cat "$vol" > "$DIR/device.kernel" || die "could not dump the running kernel"
+}
+
+write_kernel() {
+	local want=$1 vol size head other
+	vol=$(vol_dev "$BOOT_NAME") || die "boot volume not found"
+	size=$(wc -c < "$DIR/$want.kernel")
+	ubiupdatevol "$vol" -s "$size" - < "$DIR/$want.kernel" ||
+		die "writing the $want kernel failed"
+	head=$(dd if="$vol" bs=4 count=1 2>/dev/null)
+	if [ "$head" != "DHTB" ]; then
+		# The volume is now unusable; put the other kernel back so the board
+		# still boots to something known.
+		other=device
+		[ "$want" = "device" ] && other=host
+		if k_ok "$other"; then
+			ubiupdatevol "$vol" -s "$(wc -c < "$DIR/$other.kernel")" - < "$DIR/$other.kernel" ||
+				true
+		fi
+		die "readback failed after writing $want (head=$head); restored $other"
+	fi
+	printf '%s\n' "$want" > "$MARK"
+	sync
+}
+
+case "${1:-status}" in
+status)
+	h=no
+	d=no
+	k_ok host && h=yes
+	k_ok device && d=yes
+	boot=$(vol_dev "$BOOT_NAME") || boot=none
+	printf 'mode=%s\nhost_ready=%s\ndevice_ready=%s\nhost_size=%s\ndevice_size=%s\nboot=%s\nauto=%s\ntrigger=%s\n' \
+		"$(mode_now)" "$h" "$d" "$(k_size host)" "$(k_size device)" "$boot" \
+		"$(uci -q get sy108_usbmode.state.auto 2>/dev/null)" \
+		"$(uci -q get sy108_usbmode.state.trigger 2>/dev/null)"
+	;;
+set)
+	want="${2:-}"
+	case "$want" in
+	host|device) ;;
+	*) die "usage: $0 set host|device" ;;
+	esac
+	[ "$want" = "device" ] && ensure_device
+	k_ok "$want" || die "kernel $DIR/$want.kernel missing or not DHTB"
+	if [ "$(mode_now)" = "$want" ]; then
+		echo "already $want"
+		exit 0
+	fi
+	echo "writing $(k_size "$want") bytes of $want kernel into $(vol_dev "$BOOT_NAME")"
+	write_kernel "$want"
+	echo "kernel written, rebooting into $want"
+	if [ -x /usr/sbin/udx-runtime ]; then
+		/usr/sbin/udx-runtime --reboot openwrt
+	else
+		reboot
+	fi
+	;;
+*)
+	die "usage: $0 status | set host|device"
+	;;
+esac

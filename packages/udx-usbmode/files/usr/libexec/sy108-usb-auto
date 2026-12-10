@@ -1,0 +1,125 @@
+#!/bin/sh
+# Boot-time USB role probe. One decision per boot; the switch itself is a
+# kernel swap plus reboot, so this never loops inside a running system.
+#
+# device: a host (PC) enumerates the NCM gadget -> stay. Nothing enumerates
+#         after 44 s -> the port is not talking to a host; try host mode.
+# host:   a USB device on bus 1 port 1 -> an adapter is present, stay.
+#         Nothing on the port -> go back to device.
+#
+# An idle port looks exactly like "adapter not powered yet" from the AP side,
+# so a wrong guess costs one reboot. `max_empty_host` bounds that: after this
+# many host boots with nothing attached, auto turns itself off and stays
+# device until a human runs `sy108-usbmode set host` or re-enables auto.
+
+set -u
+
+LOG=/etc/sy108-usb-auto.log
+COUNT=/etc/sy108-usb-auto.count
+EMPTY=/etc/sy108-usb-auto.empty
+MARK=/etc/sy108-usb-mode
+MODESW=/usr/libexec/sy108-usbmode
+LOCK=/var/lock/sy108-usb-auto.lock
+
+log() {
+	printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"
+}
+
+get() {
+	uci -q get "sy108_usbmode.state.$1" 2>/dev/null
+}
+
+n_counter() {
+	[ -f "$1" ] && cat "$1" || echo 0
+}
+
+mode_now() {
+	[ -r "$MARK" ] && cat "$MARK" || echo device
+}
+
+mkdir -p /var/lock
+mkdir "$LOCK" 2>/dev/null || exit 0
+trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+
+[ "$(get auto)" = "1" ] || exit 0
+mode=$(mode_now)
+
+# First boot after flashing: the marker does not exist yet, so the image is
+# device by definition. Record that and skip the probe once, otherwise a
+# freshly flashed board with nothing plugged would reboot before the operator
+# ever sees it.
+if [ ! -r "$MARK" ]; then
+	printf 'device\n' > "$MARK"
+	log "first boot: recorded device, probe skipped"
+	exit 0
+fi
+
+sleep "${SY108_USB_PROBE_DELAY:-12}"
+
+case "$mode" in
+host)
+	nic=$(cat /sys/bus/usb/devices/1-1/idProduct 2>/dev/null)
+	log "probe-host nic=${nic:-none} up=$(cut -d. -f1 /proc/uptime)s"
+	if [ -n "$nic" ]; then
+		echo 0 > "$EMPTY"
+		[ "$(n_counter "$COUNT")" -gt 0 ] && echo 0 > "$COUNT"
+		log "host: adapter $nic present, stay host"
+		exit 0
+	fi
+	empty=$(( $(n_counter "$EMPTY") + 1 ))
+	echo "$empty" > "$EMPTY"
+	max=$(get max_empty_host)
+	[ -n "$max" ] || max=2
+	if [ "$empty" -ge "$max" ]; then
+		uci set sy108_usbmode.state.auto=0
+		uci commit sy108_usbmode
+		log "host: nothing on the port $empty times, auto disabled"
+		exit 0
+	fi
+	log "host: no adapter, back to device (empty=$empty/$max)"
+	"$MODESW" set device >>"$LOG" 2>&1
+	;;
+device)
+	st=""
+	i=0
+	while [ "$i" -lt 22 ]; do
+		st=$(cat /sys/class/udc/*/state 2>/dev/null | head -1)
+		[ "$st" = "configured" ] && break
+		sleep 2
+		i=$((i + 1))
+	done
+	log "probe-device udc=${st:-none} waited=$((i * 2))s up=$(cut -d. -f1 /proc/uptime)s"
+	if [ "$st" = "configured" ]; then
+		[ "$(n_counter "$COUNT")" -gt 0 ] && echo 0 > "$COUNT"
+		log "device: host enumerated the gadget, stay device"
+		exit 0
+	fi
+	# With trigger=event only a real MCU notification justifies the reboot;
+	# trigger=timeout keeps the historical "try host anyway" behaviour.
+	if [ "$(get trigger)" = "event" ]; then
+		ev=""
+		for f in /sys/bus/serial/devices/*/event; do
+			[ -r "$f" ] || continue
+			ev=$(cat "$f" 2>/dev/null)
+		done
+		if [ -z "$ev" ] || [ "$ev" = "none" ]; then
+			log "device: no MCU event and no host, stay device"
+			exit 0
+		fi
+		log "device: MCU event '$ev', trying host"
+	fi
+	n=$(n_counter "$COUNT")
+	if [ "$n" -ge 4 ]; then
+		uci set sy108_usbmode.state.auto=0
+		uci commit sy108_usbmode
+		log "device: switch budget exhausted, auto disabled"
+		exit 0
+	fi
+	echo $((n + 1)) > "$COUNT"
+	log "device: nothing enumerated the gadget, trying host (switch $((n + 1)))"
+	"$MODESW" set host >>"$LOG" 2>&1
+	;;
+*)
+	log "unknown mode '$mode', nothing to do"
+	;;
+esac

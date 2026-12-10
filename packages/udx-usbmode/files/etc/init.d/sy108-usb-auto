@@ -1,0 +1,15 @@
+#!/bin/sh /etc/rc.common
+# One-shot USB role probe per boot; the switch itself reboots the board, so
+# this must never be a procd respawning service.
+
+START=99
+STOP=10
+USE_PROCD=0
+
+start() {
+	[ -x /usr/libexec/sy108-usb-auto ] && /usr/libexec/sy108-usb-auto >/dev/null 2>&1 &
+}
+
+boot() {
+	start
+}
