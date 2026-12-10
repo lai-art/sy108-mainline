@@ -110,3 +110,19 @@
   - 覆盖两个带 `-Werror` 的包：`udx-cellular`（27 个源文件）、`udx-cpnv`（27 个），合计 54 个。
 - 实测：未修复的 `sms_history.c` 跑一次 → 1/54 失败，报错原文与 CI 一致；修复后 54/54 通过。
 
+### 8.2 HOST 内核步骤 0 秒失败（run 48510442540）
+
+- 现象：`native-syntax` 16 秒通过，`build-main` 却在 “Build HOST kernel (dual-kernel staging)” 步骤同秒失败，main 构建被 skip。
+- 根因：`firmware.py` 模块级有一句 `git -C out/openwrt-build/feeds/luci diff` 且 `check=True`，用来防止复用的构建树里残留旧的 SY108 LuCI 补丁。这次缓存键加了 `patches-7.3-host/*.patch` 导致缓存未命中，`out/` 是空的，`git` 以 128 退出，脚本瞬间抛 `CalledProcessError`。
+- 修法（三处，都不降低原有保护）：
+  - 树根没有 `.git` 时直接报“先跑 `tools/bootstrap.py`”，取代原来的隐式崩溃；
+  - LuCI 视图检查只在 `feeds/luci` 存在时执行，且只有 `git diff` 返回 1（真有本地改动）才拦，128（无此目录 / dubious ownership）只告警；
+  - 拷 host 补丁前 `mkdir -p` 目标 `patches-7.3`，兼容树刚建、目录未生成的时序。
+- 验证：云主机上造三种场景——树不存在 → 明确提示；`feeds/luci` 有改动 → 明确报错；干净树 → 跳过检查继续走到内核源码归档步骤。
+
+### 8.3 默认拥塞控制改 BBR（2026-12-10 复测）
+
+- 同一位置对比（n41，RSRP -101.3，SINR 13.9）：cubic 单流 17.7 Mbps，4 路并发合计 18.2 Mbps；BBR 单流 59 / 35 Mbps。满速时排队时延 283~731 ms 是 cubic 塌窗的原因。
+- `91-udx-perf.conf` 增加 `net.ipv4.tcp_congestion_control = bbr`（`fq` 原本就是默认 qdisc）；回滚一条 `sysctl -w ...=cubic`，不用重刷。
+- 12-09 在 4 Mbps 弱覆盖下 BBR 略差的结论保留在文件注释里，避免以后又被反复推翻。
+

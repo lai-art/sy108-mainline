@@ -24,13 +24,25 @@ a = p.parse_args()
 if a.kernel_only and a.profile != 'host':
     raise SystemExit('--kernel-only is only meaningful for the host profile')
 tree = OPENWRT
+if not (tree / '.git').exists():
+    raise SystemExit(f'{tree} 里还没有 OpenWrt 源码，先跑 python3 tools/bootstrap.py')
 # A reused build tree may still contain the retired SY108 LuCI patch.
 # Verify the upstream views before packaging the independent extension.
-subprocess.run([
-    'git', '-C', str(tree / 'feeds/luci'), 'diff', '--exit-code', 'HEAD', '--',
-    'modules/luci-mod-system/htdocs/luci-static/resources/view/system/flash.js',
-    'modules/luci-mod-system/htdocs/luci-static/resources/view/system/reboot.js',
-], check=True)
+# 检查只做“能查就查”：git 在树刚拉下来、feeds 尚未安装、或目录属于别的 uid
+# （容器里以 root 建过 .git，宿主机以 runner 用户读 → dubious ownership）时都会以
+# 128 退出。以前这里是 check=True，run 48510442540 的 "Build HOST kernel" 就是
+# 0 秒被它打断。现在只有真出现“本地改动”（exit 1）才报错，其余情况告警放行。
+luci = tree / 'feeds/luci'
+if luci.is_dir():
+    rc = subprocess.run([
+        'git', '-C', str(luci), 'diff', '--exit-code', 'HEAD', '--',
+        'modules/luci-mod-system/htdocs/luci-static/resources/view/system/flash.js',
+        'modules/luci-mod-system/htdocs/luci-static/resources/view/system/reboot.js',
+    ]).returncode
+    if rc == 1:
+        raise SystemExit(f'{luci} 里还有未清理的 SY108 LuCI 改动，先 git -C {luci} checkout -- . 再构建')
+    if rc != 0:
+        print(f'firmware: 跳过 LuCI 视图检查（git 返回 {rc}）', file=sys.stderr)
 host_patches = PROJECT / 'integration/openwrt/target/linux/sprd/udx710/patches-7.3-host'
 # copytree(dirs_exist_ok) overwrites but never deletes. A HOST build in this
 # same tree leaves 900-usb-host.patch behind, and the next main build would
@@ -67,8 +79,10 @@ if a.profile == 'host':
         raise SystemExit('config-7.3-host lost CONFIG_EXTRA_FIRMWARE_DIR=/project/...; '
                          'the container mount would no longer resolve the blobs')
     (tree / 'target/linux/sprd/udx710/config-7.3').write_text(host_config)
+    patch_dir = tree / 'target/linux/sprd/udx710/patches-7.3'
+    patch_dir.mkdir(parents=True, exist_ok=True)
     for patch in host_patches.glob('*.patch'):
-        shutil.copyfile(patch, tree / 'target/linux/sprd/udx710/patches-7.3' / patch.name)
+        shutil.copyfile(patch, patch_dir / patch.name)
 lock = json.loads((PROJECT / 'manifests/kernel.json').read_text())
 archive_path = Path(
     subprocess.check_output([sys.executable, str(PROJECT / 'tools/build/kernel-source.py')], text=True).strip()
