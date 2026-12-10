@@ -104,7 +104,7 @@
 - 定位方式：远端日志取不到（`/actions/runs/*/logs` 403、jobs API 限流），改为**本地复现**——在 Linux 上拉 libubox / ubus / uci 真实头文件，用同一套 `-Os -Wall -Wextra -Werror` 逐文件编译，报出的正是这三条 error，与 CI 断点对得上。
 - 修法：补 `#include <pthread.h>`，`sms_page` 首行加 `(void)c;`。
 - 新增门禁：`tools/check/native-syntax.sh` + CI job `native-syntax`（`build` 需 `needs: [meta, lint]`）。两分钟出结论，失败就不浪费 4 小时的整机构建。脚本要点：
-  - 自动克隆 `openwrt/{libubox,ubus,uci}` 取头文件（也支持 `--headers DIR` 复用），`uci_config.h` 给空桩；
+  - 自动克隆 `openwrt/{libubox,ubus,uci}` 取头文件（也支持 `--headers DIR` 复用），`uci_config.h` 给空桩；头文件按目录整收（根目录和 `include/` 都收），并检查 `libubus.h/ubus_common.h/ubusmsg.h/uci.h/libubox/blobmsg.h` 齐全——第一版只拷了 `libubus.h`+`ubusmsg.h`，`libubus.h` 里的 `#include "ubus_common.h"` 直接把门禁打成红（run 48509433387，lint 36 秒失败、构建被正确 skip），补齐全后 54/54 通过；
   - 关掉 glibc fortify（`-U_FORTIFY_SOURCE`）：目标系统是 musl，没有 `__builtin___snprintf_chk`，`voice.c` 的 `format-truncation`、`service.c` 的 `write unused-result` 都是 glibc 专有假阳性，#193 绿也印证 musl 不触发；
   - 不全局加 `-D_GNU_SOURCE`（cellular 自己 `#define`，重复定义会 `redefined` 报错），只对 `udx-cpnv` 单独传；
   - 覆盖两个带 `-Werror` 的包：`udx-cellular`（27 个源文件）、`udx-cpnv`（27 个），合计 54 个。

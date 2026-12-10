@@ -51,11 +51,25 @@ if [ -z "$HEADERS" ]; then
 	for repo in libubox ubus uci; do
 		git clone --quiet --depth 1 "https://github.com/openwrt/$repo.git" "$TMP/$repo"
 	done
-	cp "$TMP"/libubox/*.h "$HEADERS/libubox"/
-	cp "$TMP"/ubus/libubus.h "$TMP"/ubus/ubusmsg.h "$HEADERS"/
-	cp "$TMP"/uci/uci.h "$HEADERS"/
-	# uci_config.h 是 uci 构建期生成的，语法检查给空桩就够
-	: >"$HEADERS/uci_config.h"
+	# 头文件位置随上游仓库长得不一样（根目录 / include/ 子目录都出现过），
+	# 一律**整目录收**.h，少拷一个 ubus_common.h 就会让 libubus.h 直接报错。
+	for src in "$TMP"/libubox/*.h "$TMP"/libubox/include/*.h; do
+		[ -e "$src" ] && cp "$src" "$HEADERS/libubox"/
+	done
+	for src in "$TMP"/ubus/*.h "$TMP"/ubus/include/*.h; do
+		[ -e "$src" ] && cp "$src" "$HEADERS"/
+	done
+	for src in "$TMP"/uci/*.h "$TMP"/uci/include/*.h; do
+		[ -e "$src" ] && cp "$src" "$HEADERS"/
+	done
+	# uci_config.h 是 uci 构建期生成的，缺了给个空桩（语法检查够用）
+	[ -e "$HEADERS/uci_config.h" ] || : >"$HEADERS/uci_config.h"
+	for need in libubus.h ubus_common.h ubusmsg.h uci.h libubox/blobmsg.h; do
+		[ -e "$HEADERS/$need" ] || {
+			echo "native-syntax: 头文件不全，缺 $need" >&2
+			exit 1
+		}
+	done
 fi
 
 CC=${CC:-gcc}
