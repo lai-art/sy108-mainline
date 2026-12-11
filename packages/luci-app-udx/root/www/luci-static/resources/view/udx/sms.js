@@ -919,6 +919,12 @@ return view.extend({
 
 		function mailSave() {
 			return uci.load('udx-mail').then(function() {
+				/* set() 只对已存在的 section 生效；配置被删过时补建，
+				 * 否则静默丢弃写入。 */
+				if (!uci.get('udx-mail', 'main'))
+					uci.add('udx-mail', 'smtp', 'main');
+				if (!uci.get('udx-mail', 'events'))
+					uci.add('udx-mail', 'events', 'events');
 				var set = function(sec, k, v) { uci.set('udx-mail', sec, k, v); };
 				set('main', 'enabled', mailInputs.enabled.checked ? '1' : '0');
 				set('main', 'host', mailInputs.host.value.trim());
@@ -930,7 +936,11 @@ return view.extend({
 				set('main', 'to', mailInputs.to.value.trim());
 				set('events', 'voice', mailInputs.voice.checked ? '1' : '0');
 				set('events', 'sms', mailInputs.sms.checked ? '1' : '0');
-				return uci.commit('udx-mail');
+				/* 本版 LuCI 的 uci 模块只有 save()/apply()，没有 commit()。
+				 * 这里只需要把改动写进 /etc/config/udx-mail —— 不需要
+				 * apply()，因为 udx-mail-notify 每轮自己 uci get，
+				 * apply 反而会去 reload 无关服务。 */
+				return uci.save();
 			}).then(function() {
 				ui.addNotification(null, E('p', {},
 					_('Saved. udx-mail-notify picks it up on the next poll.')), 'info');
