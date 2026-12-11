@@ -474,13 +474,16 @@
 		ensureWS();
 		/* 全站兜底保活：① 周期 HTTP voice_status 刷新 rpcd 会话
 		 * （ubus 会话空闲超时会被掐，刷新页面才恢复的根因），同时
-		 * ② ws 推送断链期间仍能拿到来电状态触发响铃 */
+		 * ② ws 推送断链期间仍能拿到来电状态触发响铃。
+		 * 通话中（incoming/dialing/active）加密到 2 秒，因为 notifyd
+		 * 靠 stat voice-status.json 的 mtime 做 2 秒扫描，接听/挂断
+		 * 这类跳变可能刚好落在两次扫描之间；空闲时仍 20 秒省开销。 */
 		setInterval(function() {
 			call('voice_status').then(function(s) {
 				if (s && s.state)
 					apply(s);
 			});
-		}, 20000);
+		}, (state.last && state.last !== 'idle') ? 2000 : 20000);
 		/* 切回标签页立即拉一次（后台节流期间可能错过状态跳变） */
 		document.addEventListener('visibilitychange', function() {
 			if (document.visibilityState !== 'visible')

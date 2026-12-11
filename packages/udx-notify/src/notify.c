@@ -33,7 +33,10 @@ typedef struct json_object J;
 #define WS_GUID "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 #define HISTORY "/run/udx-cellular/sms-history.json"
 #define VSTATUS "/run/udx-cellular/voice-status.json"
-#define SCAN_MS 2000
+/* voice-status.json 轮询间隔。接听/挂断的状态跳变可能只持续几百毫秒
+ * （弱网下呼叫刚建立就被网络释放），2s 会整段漏掉，前端只能停在
+ * 上一个状态。500ms 让 push 跟上跳变；stat+mtime 比较本身很轻。 */
+#define SCAN_MS 500
 #define PING_MS 25000
 #define TLS_CERT "/etc/ssl/uhttpd.crt"
 #define TLS_KEY "/etc/ssl/uhttpd.key"
