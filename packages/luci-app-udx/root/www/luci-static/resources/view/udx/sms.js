@@ -64,24 +64,26 @@ var CSS = [
 	 * 只给"内容"列留 auto 吃剩余宽度。 */
 	'.udx-rt { table-layout:fixed; width:100%; }',
 	'.udx-rt th, .udx-rt td { overflow-wrap:anywhere; word-break:break-word; }',
+	/* 单元格留呼吸位：fixed 布局下默认 padding 会被挤掉，文字贴到隔壁列 */
+	'.udx-rt .th, .udx-rt .td { padding-left:6px; padding-right:6px; }',
 	'.udx-rt th:nth-child(1), .udx-rt td:nth-child(1) { width:38px; text-align:center; }',
-	'.udx-rt th:nth-child(2), .udx-rt td:nth-child(2) { width:100px; }',
+	'.udx-rt td:nth-child(2) { width:100px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }',
 	/* 收件箱 7 列：1选 2号码 3发送方 4时间 5内容 6状态 7操作 */
-	'.udx-rt-inbox th:nth-child(3), .udx-rt-inbox td:nth-child(3) { width:90px; }',
-	'.udx-rt-inbox th:nth-child(4), .udx-rt-inbox td:nth-child(4) { width:106px; white-space:nowrap; }',
+	'.udx-rt-inbox th:nth-child(3), .udx-rt-inbox td:nth-child(3) { width:88px; }',
+	/* 时间列不再 nowrap：'2026/12/11 17:46:36' 需要 ~130px，固定 92px
+	 * 允许在空格处折成两行，比撑宽列、挤掉内容列更划算 */
+	'.udx-rt-inbox th:nth-child(4), .udx-rt-inbox td:nth-child(4) { width:92px; }',
 	'.udx-rt-inbox th:nth-child(6), .udx-rt-inbox td:nth-child(6) { width:74px; }',
 	'.udx-rt-inbox th:nth-child(7), .udx-rt-inbox td:nth-child(7) { width:86px; white-space:nowrap; }',
 	/* 已发送 6 列：1选 2号码 3时间 4内容 5状态 6操作 */
-	'.udx-rt-sent th:nth-child(3), .udx-rt-sent td:nth-child(3) { width:106px; white-space:nowrap; }',
+	'.udx-rt-sent th:nth-child(3), .udx-rt-sent td:nth-child(3) { width:92px; }',
 	'.udx-rt-sent th:nth-child(5), .udx-rt-sent td:nth-child(5) { width:74px; }',
 	'.udx-rt-sent th:nth-child(6), .udx-rt-sent td:nth-child(6) { width:86px; white-space:nowrap; }',
-	'.udx-rt td:nth-child(2) { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }',
 	/* 更窄时先牺牲"发送方"和"状态"，把宽度让给内容 */
 	'@media (max-width:1100px) {',
 	'  .udx-rt-inbox th:nth-child(3), .udx-rt-inbox td:nth-child(3) { display:none; }',
 	'}',
 	'@media (max-width:900px) {',
-	'  .udx-rt-inbox th:nth-child(4), .udx-rt-inbox td:nth-child(4) { display:none; }',
 	'  .udx-rt-inbox th:nth-child(6), .udx-rt-inbox td:nth-child(6) { display:none; }',
 	'  .udx-rt-sent th:nth-child(5), .udx-rt-sent td:nth-child(5) { display:none; }',
 	'}',
