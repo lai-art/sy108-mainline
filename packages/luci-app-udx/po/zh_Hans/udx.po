@@ -1482,7 +1482,7 @@ msgstr "这只是估算，不是你的实际资费。"
 msgid "This is not a speed test: it keeps using data on purpose"
 msgstr "这不是测速：它的目的就是把流量用掉"
 
-msgid "This page has moved to "Mobile network"."
+msgid "This page has moved to \"Mobile network\"."
 msgstr "本页已迁移到「数据看板」。"
 
 msgid "This page has moved to \"Mobile network\"."
@@ -1689,4 +1689,268 @@ msgstr "元"
 msgid "yuan of traffic. You can stop it at any time."
 msgstr "元流量费。随时可以停止。"
 
+
+msgid "Ring time"
+msgstr "通话时长"
+
+msgid "Missed"
+msgstr "未接"
+
+msgid "Talk time"
+msgstr "通话时长"
+
+msgid "Answered"
+msgstr "已接"
+
+msgid "Please enter a number"
+msgstr "请输入号码"
+
+msgid "Call requested"
+msgstr "呼叫请求已发出"
+
+msgid "Call"
+msgstr "呼叫"
+
+msgid "Placeholder action: the call backend is not integrated yet."
+msgstr "占位操作：呼叫后端尚未接入。"
+
+msgid "Add note"
+msgstr "添加备注"
+
+msgid "Blacklist"
+msgstr "黑名单"
+
+msgid "Clear all records of this contact?"
+msgstr "清空此联系人的全部记录？"
+
+msgid "Records cleared."
+msgstr "记录已清空。"
+
+msgid "Clear records"
+msgstr "清空记录"
+
+msgid "Outgoing"
+msgstr "去电"
+
+msgid "Incoming"
+msgstr "来电"
+
+msgid "Delete"
+msgstr "删除"
+
+msgid "Delete this record?"
+msgstr "删除此记录？"
+
+msgid "Record deleted."
+msgstr "记录已删除。"
+
+msgid "✖"
+msgstr "✖"
+
+msgid "Search contacts"
+msgstr "搜索联系人"
+
+msgid "No matching contacts"
+msgstr "无匹配联系人"
+
+msgid "Contacts"
+msgstr "联系人"
+
+msgid "Phone number"
+msgstr "电话号码"
+
+msgid "Deletes"
+msgstr "删除"
+
+msgid "Dialpad"
+msgstr "拨号盘"
+
+msgid "Default ringtone"
+msgstr "默认铃声"
+
+msgid "Play"
+msgstr "播放"
+
+msgid "Ringtone exceeds the 3MB limit."
+msgstr "铃声超过 3MB 限制。"
+
+msgid "Ringtone set."
+msgstr "铃声已设置。"
+
+msgid "Upload"
+msgstr "上传"
+
+msgid "Ringtone"
+msgstr "铃声"
+
+msgid "yyyy-MM-dd HH:mm:ss"
+msgstr "yyyy-MM-dd HH:mm:ss"
+
+msgid "yyyy-MM-dd HH:mm:ss - Number"
+msgstr "yyyy-MM-dd HH:mm:ss - 号码"
+
+msgid "Call recording"
+msgstr "通话录音"
+
+msgid "Enable call recording"
+msgstr "启用通话录音"
+
+msgid "Recording keep count"
+msgstr "录音保留数量"
+
+msgid "When the keep count is full, the oldest recording is deleted. Save important calls in time."
+msgstr "达到保留数量后，最早的录音将被删除。请及时保存重要通话。"
+
+msgid "Recording filename format"
+msgstr "录音文件名格式"
+
+msgid "Always off"
+msgstr "始终关闭"
+
+msgid "Forward when busy"
+msgstr "忙时转移"
+
+msgid "Forward when no answer"
+msgstr "无应答时转移"
+
+msgid "Forward when unreachable"
+msgstr "无法接通时转移"
+
+msgid "Forward number"
+msgstr "转移号码"
+
+msgid "Speaker volume"
+msgstr "扬声器音量"
+
+msgid "Microphone"
+msgstr "麦克风"
+
+msgid "Incoming call forwarding"
+msgstr "来电转移"
+
+msgid "Outgoing call forwarding"
+msgstr "去电转移"
+
+msgid "Save"
+msgstr "保存"
+
+msgid "Do not disturb (reject all incoming calls)"
+msgstr "勿扰模式（拒接所有来电）"
+
+msgid "Settings saved."
+msgstr "设置已保存。"
+
+msgid "Confirm"
+msgstr "确认"
+
+msgid "No."
+msgstr "序号"
+
+msgid "Filename"
+msgstr "文件名"
+
+msgid "Start date"
+msgstr "开始日期"
+
+msgid "From"
+msgstr "起始"
+
+msgid "End date"
+msgstr "结束日期"
+
+msgid "To"
+msgstr "截止"
+
+msgid "Filename keyword"
+msgstr "文件名关键词"
+
+msgid "Number keyword"
+msgstr "号码关键词"
+
+msgid "All"
+msgstr "全部"
+
+msgid "Read recording failed"
+msgstr "读取录音失败"
+
+msgid "Loading recording..."
+msgstr "正在加载录音…"
+
+msgid "Recording playback"
+msgstr "录音播放"
+
+msgid "Download"
+msgstr "下载"
+
+msgid "Close"
+msgstr "关闭"
+
+msgid "Delete this recording?"
+msgstr "删除此录音？"
+
+msgid "Recording deleted."
+msgstr "录音已删除。"
+
+msgid "No recordings"
+msgstr "无录音"
+
+msgid "Recordings"
+msgstr "录音"
+
+msgid "Dial"
+msgstr "拨号"
+
+msgid "Voice call"
+msgstr "语音通话"
+
+msgid "Call audio requires HTTPS:"
+msgstr "通话音频需要 HTTPS："
+
+msgid "Fewer filters"
+msgstr "收起筛选"
+
+msgid "More filters"
+msgstr "更多筛选"
+
+msgid "Reset filters"
+msgstr "重置筛选"
+
+msgid "Search"
+msgstr "搜索"
+
+msgid "%d messages in total"
+msgstr "共 %d 条短信"
+
+msgid "Go"
+msgstr "前往"
+
+msgid "Sender"
+msgstr "发送方"
+
+msgid "View"
+msgstr "查看"
+
+msgid "Delete this message?"
+msgstr "删除此短信？"
+
+msgid "Message details"
+msgstr "短信详情"
+
+msgid "No messages"
+msgstr "无短信"
+
+msgid "Delete the selected messages?"
+msgstr "删除所选短信？"
+
+msgid "Clear the whole folder?"
+msgstr "清空整个文件夹？"
+
+msgid "Store to device"
+msgstr "存储到设备"
+
+msgid "Receive and archive messages on the device. Incoming messages are discarded when disabled."
+msgstr "在设备上接收并归档短信。关闭后，新短信将被丢弃。"
+
+msgid "Leave empty for no limit (subject to available storage)."
+msgstr "留空表示不限制（受可用存储空间限制）。"
 

@@ -1515,6 +1515,10 @@ return baseclass.extend({
     getStatus : getStatus,
     getHistory : historyRPC,
     getSMS : smsRPC,
+    /* Legacy alias: old cached SMS views call udx.readedge(); keep it pointing
+     * at the current SMS status RPC so stale browser JS does not throw
+     * "udx.readedge is not a function". Remove once all clients are refreshed. */
+    readedge : smsRPC,
     getAPN : apnRPC,
     smsReceipt : receiptRPC,
     usb : usb,
