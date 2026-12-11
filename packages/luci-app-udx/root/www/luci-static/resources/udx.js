@@ -1519,6 +1519,23 @@ return baseclass.extend({
      * at the current SMS status RPC so stale browser JS does not throw
      * "udx.readedge is not a function". Remove once all clients are refreshed. */
     readedge : smsRPC,
+    /* Show an unread counter on the SMS side-menu entry. The menu link is
+     * matched by its hash/URL; the badge node is created lazily and reused. */
+    navBadge : function(count) {
+        var link = document.querySelector('a[href="#admin/udx/sms"], a[href*="/udx/sms"]');
+        if (!link)
+            return;
+        var badge = link.querySelector('.udx-nav-badge');
+        if (!badge) {
+            badge = document.createElement('span');
+            badge.className = 'udx-nav-badge';
+            badge.style.cssText = 'float:right;margin-left:6px;padding:0 5px;border-radius:8px;background:#c0392b;color:#fff;font-size:11px;line-height:16px';
+            link.appendChild(badge);
+        }
+        var n = Number(count) || 0;
+        badge.textContent = n > 99 ? '99+' : String(n);
+        badge.style.display = n > 0 ? 'inline-block' : 'none';
+    },
     getAPN : apnRPC,
     smsReceipt : receiptRPC,
     usb : usb,

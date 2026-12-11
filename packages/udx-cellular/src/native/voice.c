@@ -861,8 +861,10 @@ J *voice_settings_save(J *args)
 static J *voice_list_wrap(J *arr)
 {
 	J *out = json_object_new_object();
+	/* json-c 0.18: object_add 直接接管 arr 的引用（内部不 get），
+	 * 不能再 put(arr)——否则 out->list 成悬空指针，ubus 序列化时 UAF。
+	 * 若需独立持有 arr，须先 json_object_get(arr) 再 add。 */
 	json_object_object_add(out, "list", arr);
-	json_object_put(arr);
 	return out;
 }
 

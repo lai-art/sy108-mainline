@@ -250,7 +250,11 @@ function getWSToken(cb) {
 /* 通话记录拉取 + 号码解密（ws idle 分支与 loadData 共用） */
 function loadCalllog() {
 	return direct('voice_calllog').then(function(rows) {
-		CALLLOGS = asList(rows);
+		/* calllog.json 可能含 null / 非 object 行（异常写入或手工编辑），
+		 * 直接 r.number 会空指针。先过滤，再逐行解密。 */
+		CALLLOGS = asList(rows).filter(function(r) {
+			return r && typeof r === 'object' && 'number' in r;
+		});
 		return Promise.all(CALLLOGS.map(function(r) {
 			return decNum(r.number).then(function(n) { r.number = n; });
 		}));
@@ -264,9 +268,9 @@ function ensureWS() {
 		window.clearTimeout(wsState.timer);
 		wsState.timer = null;
 	}
-	getWSToken(function(token) {
-		if (!token)
-			return;
+	/* udx-notifyd 握手期从 sysauth cookie 鉴权，浏览器同源自动带 cookie，
+	 * 无需 udx_auth.ws_token（该 rpcd 插件并非所有固件都装）。 */
+	(function() {
 		var sock;
 		try {
 			sock = new WebSocket(
@@ -294,7 +298,7 @@ function ensureWS() {
 			try { sock.send(JSON.stringify({ type : 'ping' })); } catch (e) {}
 		}, 20000);
 		sock.onopen = function() {
-			sock.send(JSON.stringify({type : 'auth', token : token}));
+			/* 握手期已由 cookie 鉴权，服务端主动推 hello。 */
 		};
 		sock.onmessage = function(ev) {
 			var m;
@@ -324,7 +328,7 @@ function ensureWS() {
 			wsState.socket = null;
 			wsState.timer = window.setTimeout(ensureWS, 5000);
 		};
-	});
+	})();
 }
 
 /* ==================== 归属地（voice_loc，后端带缓存） ==================== */

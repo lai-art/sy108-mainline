@@ -1,6 +1,6 @@
 {
  "admin/udx/overview": {
-  "title": "Overview",
+  "title": "总览",
   "order": 10,
   "action": {
    "type": "view",
@@ -38,7 +38,7 @@
   }
  },
  "admin/udx/sms": {
-  "title": "SMS",
+  "title": "短信",
   "order": 40,
   "action": {
    "type": "view",
@@ -51,7 +51,7 @@
   }
  },
  "admin/udx/voice": {
-  "title": "Voice call",
+  "title": "语音通话",
   "order": 45,
   "action": {
    "type": "view",
@@ -64,7 +64,7 @@
   }
  },
  "admin/udx/hardware": {
-  "title": "Hardware",
+  "title": "硬件",
   "order": 50,
   "action": {
    "type": "view",

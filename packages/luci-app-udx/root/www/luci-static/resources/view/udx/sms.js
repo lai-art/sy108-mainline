@@ -118,9 +118,12 @@ function ensureWS() {
 		window.clearTimeout(wsState.timer);
 		wsState.timer = null;
 	}
-	getWSToken(function(token) {
-		if (!token)
-			return;
+	/* udx-notifyd 在 WS 握手期直接从 sysauth_http(s) cookie 提取会话
+	 * token 鉴权（见 notify.c），浏览器同源握手会自动带 cookie，无需
+	 * 再经 udx_auth.ws_token 取 token（该 rpcd 插件并非所有固件都装）。
+	 * 若握手成功，服务端主动推 hello；失败则会发 error 并关连接。 */
+	(function() {
+		var token = null;
 		var sock;
 		try {
 			sock = new WebSocket(
@@ -148,7 +151,9 @@ function ensureWS() {
 			try { sock.send(JSON.stringify({ type : 'ping' })); } catch (e) {}
 		}, 20000);
 		sock.onopen = function() {
-			sock.send(JSON.stringify({type : 'auth', token : token}));
+			/* 握手期已由 cookie 鉴权，服务端会主动推 hello。
+			 * 不再发 auth（旧固件若不支持 cookie 鉴权，会 10s 后踢线并重连，
+			 * 但至少不会因 token=null 立即失败）。 */
 		};
 		sock.onmessage = function(ev) {
 			var m;
@@ -176,7 +181,7 @@ function ensureWS() {
 			wsState.socket = null;
 			wsState.timer = window.setTimeout(ensureWS, 5000);
 		};
-	});
+	})();
 }
 
 /* 悬停 1.5 秒显示的 Tooltip */

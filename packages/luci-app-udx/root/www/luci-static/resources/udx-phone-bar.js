@@ -25,7 +25,23 @@
 		setTimeout(function() { whenLuCI(cb, tries + 1); }, 100);
 	}
 
+	/* 来电条是独立脚本，可能不经 LuCI view 的 i18n 初始化，_() 查不到 lmo
+	 * 会回退英文。内置中英词典兜底，保证任何加载顺序下都显示中文。 */
+	var ZH = {
+		'Answer' : '接听',
+		'Reject' : '拒接',
+		'Hang up' : '挂断',
+		'Incoming call' : '来电',
+		'Calling…' : '正在呼叫…',
+		'In call' : '通话中',
+		'Call ended' : '通话结束',
+		'Call action failed' : '通话操作失败',
+		'Keypad' : '键盘'
+	};
 	function tx(key) {
+		var zh = ZH[key];
+		if (zh)
+			return zh;
 		try {
 			return _(key);
 		} catch (e) {
@@ -288,6 +304,22 @@
 			answer.textContent = tx('Answer');
 			reject.textContent = tx('Reject');
 			ringStart();
+			/* 桌面系统通知：仅在状态刚变为 incoming 时发一次，
+			 * 页内条只在 LuCI 页面可见，切到桌面/其它标签需靠通知。
+			 * 权限首次需用户手势，页面任意点击时请求（见下方 bind）。 */
+			if (state.last !== 'incoming' && window.Notification &&
+			    Notification.permission === 'granted') {
+				try {
+					var n = new Notification(
+						tx('Incoming call') + ' · ' + (num || '—'),
+						{tag : 'udx-incoming', requireInteraction : true,
+						 body : loc ? loc : ''});
+					n.onclick = function() {
+						window.focus();
+						try { n.close(); } catch (e) {}
+					};
+				} catch (e) {}
+			}
 		} else if (st === 'dialing') {
 			title.textContent = tx('Calling…');
 			hangup.style.display = '';
@@ -381,7 +413,8 @@
 			try { sock.send(JSON.stringify({ type : 'ping' })); } catch (e) {}
 		}, 20000);
 			sock.onopen = function() {
-				sock.send(JSON.stringify({type : 'auth', token : token}));
+				/* 握手期已由 sysauth cookie 鉴权，服务端主动推 hello，
+				 * 不再发 auth（udx_auth.ws_token 插件非所有固件都装）。 */
 			};
 			sock.onmessage = function(ev) {
 				var m;
@@ -420,6 +453,15 @@
 	function gestureRetry() {
 		if (state.last === 'incoming' && state.ringBlocked)
 			ringStart();
+		/* 首次用户手势请求桌面通知权限（浏览器策略要求手势触发）。
+		 * granted/denied 都不再重复请求，失败静默降级为页内条。 */
+		if (window.Notification && Notification.permission === 'default') {
+			try {
+				Notification.requestPermission().then(function() {
+					/* 结果不处理：来电时再按 permission 决定是否通知 */
+				}).catch(function() {});
+			} catch (e) {}
+		}
 	}
 	document.addEventListener('click', gestureRetry, true);
 
