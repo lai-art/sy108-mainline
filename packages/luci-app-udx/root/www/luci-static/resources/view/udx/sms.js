@@ -55,8 +55,9 @@ var CSS = [
 	'.udx-pager .udx-ellipsis { color:inherit; opacity:.6; }',
 	'.udx-pager .udx-jump { width:64px; cursor:text; }',
 	'.udx-msgcell { display:inline-block; max-width:100%; overflow-wrap:anywhere; word-break:break-word; }',
-	/* 表格里的内容列最多 3 行，完整内容点眼睛看详情（title 已带全文） */
-	'.udx-rt td .udx-msgcell { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }',
+	/* 表格里的内容列：限定宽度 + 最多 3 行（-webkit-box 在 table cell 里
+	 * 宽度不受约束会顶出列边界，压到状态列上；width:100% 拉回） */
+	'.udx-rt td .udx-msgcell { display:-webkit-box; width:100%; max-width:100%; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }',
 	/* 固定表格布局：所有宽度都生效。原来只在 min-width:768px 里设
 	 * table-layout:fixed + 列宽，但侧边栏占 260px 后，960px 窗口的内容区
 	 * 只剩 ~690px，落回 auto 布局——浏览器把"内容"列压到极限，文字竖排，
@@ -65,25 +66,28 @@ var CSS = [
 	'.udx-rt { table-layout:fixed; width:100%; }',
 	'.udx-rt th, .udx-rt td { overflow-wrap:anywhere; word-break:break-word; }',
 	/* 单元格留呼吸位：fixed 布局下默认 padding 会被挤掉，文字贴到隔壁列 */
-	'.udx-rt .th, .udx-rt .td { padding-left:6px; padding-right:6px; }',
+	'.udx-rt .th, .udx-rt .td { padding-left:8px; padding-right:8px; }',
 	'.udx-rt th:nth-child(1), .udx-rt td:nth-child(1) { width:38px; text-align:center; }',
-	'.udx-rt td:nth-child(2) { width:100px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }',
-	/* 收件箱 7 列：1选 2号码 3发送方 4时间 5内容 6状态 7操作 */
+	'.udx-rt td:nth-child(2) { width:110px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }',
+	/* 收件箱 7 列：1选 2号码 3发送方 4时间 5内容 6状态 7操作
+	 * 宽屏（默认）给时间列 128px + nowrap，'2026/12/11 17:46:36' 一行放得下；
+	 * 窄屏再折行，避免宽屏也跟着断成三行。内容列不设宽度，自动吃剩余。 */
 	'.udx-rt-inbox th:nth-child(3), .udx-rt-inbox td:nth-child(3) { width:88px; }',
-	/* 时间列不再 nowrap：'2026/12/11 17:46:36' 需要 ~130px，固定 92px
-	 * 允许在空格处折成两行，比撑宽列、挤掉内容列更划算 */
-	'.udx-rt-inbox th:nth-child(4), .udx-rt-inbox td:nth-child(4) { width:92px; }',
-	'.udx-rt-inbox th:nth-child(6), .udx-rt-inbox td:nth-child(6) { width:74px; }',
+	'.udx-rt-inbox th:nth-child(4), .udx-rt-inbox td:nth-child(4) { width:128px; white-space:nowrap; }',
+	'.udx-rt-inbox th:nth-child(6), .udx-rt-inbox td:nth-child(6) { width:80px; }',
 	'.udx-rt-inbox th:nth-child(7), .udx-rt-inbox td:nth-child(7) { width:86px; white-space:nowrap; }',
 	/* 已发送 6 列：1选 2号码 3时间 4内容 5状态 6操作 */
-	'.udx-rt-sent th:nth-child(3), .udx-rt-sent td:nth-child(3) { width:92px; }',
-	'.udx-rt-sent th:nth-child(5), .udx-rt-sent td:nth-child(5) { width:74px; }',
+	'.udx-rt-sent th:nth-child(3), .udx-rt-sent td:nth-child(3) { width:128px; white-space:nowrap; }',
+	'.udx-rt-sent th:nth-child(5), .udx-rt-sent td:nth-child(5) { width:80px; }',
 	'.udx-rt-sent th:nth-child(6), .udx-rt-sent td:nth-child(6) { width:86px; white-space:nowrap; }',
-	/* 更窄时先牺牲"发送方"和"状态"，把宽度让给内容 */
-	'@media (max-width:1100px) {',
+	/* 中等宽度：先砍发送方，时间列收窄并允许折两行 */
+	'@media (max-width:1240px) {',
 	'  .udx-rt-inbox th:nth-child(3), .udx-rt-inbox td:nth-child(3) { display:none; }',
+	'  .udx-rt-inbox th:nth-child(4), .udx-rt-inbox td:nth-child(4) { width:96px; white-space:normal; }',
+	'  .udx-rt-sent th:nth-child(3), .udx-rt-sent td:nth-child(3) { width:96px; white-space:normal; }',
 	'}',
-	'@media (max-width:900px) {',
+	/* 更窄：再砍状态列，内容优先 */
+	'@media (max-width:980px) {',
 	'  .udx-rt-inbox th:nth-child(6), .udx-rt-inbox td:nth-child(6) { display:none; }',
 	'  .udx-rt-sent th:nth-child(5), .udx-rt-sent td:nth-child(5) { display:none; }',
 	'}',
