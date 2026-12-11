@@ -522,12 +522,13 @@ function _cpu_top() {
  * 模块没加载（文件不存在）时给 {total:0,top:[]}，前端显示「暂无外部连接」。 */
 function _conns() {
 	let txt = _rd('/proc/net/nf_conntrack');
-	let total = 0;
+	/* total 用内核计数，与 devinfo 的 conns 同口径（数 proc 行数会少：
+	 * 表满时 proc 输出被截断，且没有 PROCFS 时行数为 0）。 */
+	let total = _int(_rd('/proc/sys/net/netfilter/nf_conntrack_count'), 0);
 	let agg = {};
 	if (txt != '') {
 		for (let line in split(txt, '\n')) {
 			if (trim(line) == '') continue;
-			total++;
 			let srcs = [], port = null;
 			for (let tk in split(line, ' ')) {
 				if (match(tk, /^src=/)) push(srcs, substr(tk, 4));
@@ -744,6 +745,12 @@ function devinfo() {
 
 		'CPU占用': (usage.total ?? 0),
 		'剩余内存百分比': mem_remain_pct,
+
+		/* 活动连接数（首页「活动连接」磁贴 + hero 区直读 d.conns）。
+		 * 用内核计数而不是数 /proc/net/nf_conntrack 行数：后者只在
+		 * CONFIG_NF_CONNTRACK_PROCFS 开启时有内容，且截断时行数会少。
+		 * 缺文件（未加载 nf_conntrack）时给 0，前端显示 0 条。 */
+		'conns': _int(_rd('/proc/sys/net/netfilter/nf_conntrack_count'), 0),
 
 		/* 虚拟内存：SY108 内核未开 zram，只给 swap；total=0 时前端不画内环 */
 		'虚拟内存': {
