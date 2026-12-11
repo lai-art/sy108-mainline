@@ -129,7 +129,7 @@ function ensureWS() {
 		try {
 			sock = new WebSocket(
 				(location.protocol === 'https:' ? 'wss://' : 'ws://') +
-				location.hostname + ':8700/');
+				location.hostname + ':8700/cgi-bin/luci');
 		} catch (e) {
 			return;
 		}
