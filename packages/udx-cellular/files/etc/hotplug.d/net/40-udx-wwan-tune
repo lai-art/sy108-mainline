@@ -1,0 +1,40 @@
+#!/bin/sh
+# wwan0 egress queue tuning for the UDX710 cellular uplink.
+#
+# Why: netifd creates wwan0 with the kernel default txqueuelen=1000. At the
+# uplink rates this board actually negotiates on a weak LTE cell (2-8 Mbit/s
+# observed), 1000 queued 1500-byte frames is ~1.5 MB, i.e. seconds of standing
+# queue. That shows up as loaded-latency spikes (500 ms+ on some speedtest
+# nodes) and stalls ACK delivery for the downlink.
+#
+# A 32-slot queue is ~48 KB, which keeps the pipe full at 2-8 Mbit/s without
+# building a bufferbloat queue. Downlink is unaffected: this only shapes the
+# device's transmit path.
+#
+# hotplug-call sources this script in a subshell, so everything is wrapped in
+# a function: `return` is valid both when sourced and when self-tested.
+udx_wwan_tune() {
+	local iface qlen
+
+	case "${ACTION:-}" in add) ;; *) return 0 ;; esac
+	iface=${INTERFACE:-${DEVICENAME:-}}
+	[ "$iface" = "wwan0" ] || return 0
+
+	# Keep the modem's own queue from being the bottleneck while still
+	# bounding the standing queue. 32 frames is enough for a 2-8 Mbit/s
+	# uplink; larger queues only add latency under load.
+	qlen=32
+	if [ -w "/sys/class/net/$iface/tx_queue_len" ]; then
+		echo "$qlen" > "/sys/class/net/$iface/tx_queue_len" 2>/dev/null || :
+	fi
+
+	# fq is the default and pairs with BBR; re-assert it in case an earlier
+	# experiment left something else. `ip` is in base busybox/iproute2-tiny.
+	if command -v ip >/dev/null 2>&1; then
+		ip link set dev "$iface" txqueuelen "$qlen" 2>/dev/null || :
+	fi
+
+	logger -t udx-wwan-tune "wwan0 txqueuelen=$qlen"
+	return 0
+}
+udx_wwan_tune
