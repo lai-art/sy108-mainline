@@ -8,7 +8,14 @@ start_service() {
 	procd_set_param stdout 1
 	procd_set_param stderr 1
 	procd_set_param term_timeout 5
-	# The service reopens AT after a timeout; procd respawn remains disabled.
+	# The service reopens AT after a timeout; procd respawn remains disabled
+	# for that case because the daemon handles it itself. A hard crash
+	# (SIGSEGV, exit 139) is different: nothing in the daemon recovers from
+	# it and the whole cellular ubus surface disappears, so bound the
+	# restart instead of leaving the board without SMS/voice until reboot.
+	# respawn <threshold_sec> <timeout_sec> <retry>: at most 5 restarts
+	# inside an hour, 5s apart, then give up (avoids a crash loop).
+	procd_set_param respawn 3600 5 5
 	procd_close_instance
 }
 stop_service() {
