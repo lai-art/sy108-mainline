@@ -1954,3 +1954,67 @@ msgstr "在设备上接收并归档短信。关闭后，新短信将被丢弃。
 msgid "Leave empty for no limit (subject to available storage)."
 msgstr "留空表示不限制（受可用存储空间限制）。"
 
+
+msgid "Mail notify"
+msgstr "邮件通知"
+
+msgid "Mail notifications"
+msgstr "邮件通知"
+
+msgid "Requires the udx-mail-notify service. Incoming calls and new SMS are mailed to the address below; the browser does not need to stay open."
+msgstr "需要 udx-mail-notify 服务。来电与新短信会发送到下方邮箱，浏览器无需保持打开。"
+
+msgid "Enable mail notification"
+msgstr "启用邮件通知"
+
+msgid "SMTP server"
+msgstr "SMTP 服务器"
+
+msgid "e.g. smtp.qq.com / smtp.163.com / smtp.gmail.com"
+msgstr "例如 smtp.qq.com / smtp.163.com / smtp.gmail.com"
+
+msgid "SMTP port"
+msgstr "SMTP 端口"
+
+msgid "465 for SSL, 587 for STARTTLS"
+msgstr "SSL 用 465，STARTTLS 用 587"
+
+msgid "Encryption"
+msgstr "加密方式"
+
+msgid "None (plain)"
+msgstr "无（明文）"
+
+msgid "Account"
+msgstr "账号"
+
+msgid "Usually the full mail address"
+msgstr "通常填完整邮箱地址"
+
+msgid "Password / app token"
+msgstr "密码 / 授权码"
+
+msgid "QQ/163 require an app-specific token, not the login password."
+msgstr "QQ/163 邮箱需填授权码，不是登录密码。"
+
+msgid "From address"
+msgstr "发件地址"
+
+msgid "To address"
+msgstr "收件地址"
+
+msgid "Separate multiple recipients with commas."
+msgstr "多个收件人用英文逗号分隔。"
+
+msgid "Notify on incoming call"
+msgstr "来电通知"
+
+msgid "Notify on new SMS"
+msgstr "新短信通知"
+
+msgid "Saved. udx-mail-notify picks it up on the next poll."
+msgstr "已保存。udx-mail-notify 下一轮轮询即生效。"
+
+msgid "Save failed: "
+msgstr "保存失败："
+

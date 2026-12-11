@@ -41,7 +41,8 @@
     ]
    },
    "uci": [
-    "udx-usb"
+    "udx-usb",
+    "udx-mail"
    ],
    "file": {
     "/tmp/udx-sim-events.log": [
@@ -128,7 +129,8 @@
     ]
    },
    "uci": [
-    "udx-usb"
+    "udx-usb",
+    "udx-mail"
    ]
   }
  }

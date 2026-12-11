@@ -4,6 +4,7 @@
 'require rpc';
 'require ui';
 'require poll';
+'require uci';
 'require udx';
 
 var callPage = rpc.declare({
@@ -460,6 +461,7 @@ return view.extend({
 		s.tab('sent', _('Sent'));
 		s.tab('compose', _('Send message'));
 		s.tab('settings', _('Settings'));
+		s.tab('mail', _('Mail notify'));
 		function embed(tab, key, node) {
 			var o = s.taboption(tab, form.DummyValue, key, '');
 			o.renderWidget = function() {
@@ -868,6 +870,103 @@ return view.extend({
 				max_sent_count : parseInt(maxSent.formvalue('main'), 10) || 0
 			});
 		});
+
+		/* ---------- 邮件通知（/etc/config/udx-mail） ----------
+		 * 来电/新短信由 udx-mail-notify 常驻服务发邮件。这里直接读写
+		 * UCI（ACL 已授权 udx-mail），不重启服务：脚本每轮重新 uci get，
+		 * 保存后下一轮即生效。 */
+		var mailBox = E('div', {class : 'udx-embed'});
+		var mailInputs = {};
+
+		function mailField(key, label, type, hint, opts) {
+			var input;
+			if (type === 'flag') {
+				input = E('input', {type : 'checkbox'});
+			} else if (type === 'select') {
+				input = E('select', {}, (opts || []).map(function(o) {
+					return E('option', {value : o[0]}, [ o[1] ]);
+				}));
+			} else {
+				input = E('input', {type : type || 'text', style : 'width:100%'});
+			}
+			mailInputs[key] = input;
+			return E('div', {style : 'margin-bottom:10px'}, [
+				E('label', {style : 'display:block;font-weight:600;margin-bottom:4px'}, [ label ]),
+				input,
+				hint ? E('div', {class : 'cbi-value-description', style : 'font-size:12px;opacity:.7'},
+					[ hint ]) : ''
+			]);
+		}
+
+		function mailLoad() {
+			return uci.load('udx-mail').then(function() {
+				var g = function(k, d) {
+					var v = uci.get('udx-mail', 'main', k);
+					return (v == null || v === '') ? d : v;
+				};
+				mailInputs.enabled.checked = g('enabled', '0') === '1';
+				mailInputs.host.value = g('host', 'smtp.qq.com');
+				mailInputs.port.value = g('port', '465');
+				mailInputs.secure.value = g('secure', 'ssl');
+				mailInputs.user.value = g('user', '');
+				mailInputs.password.value = g('password', '');
+				mailInputs.from.value = g('from', '');
+				mailInputs.to.value = g('to', '');
+				mailInputs.voice.checked = uci.get('udx-mail', 'events', 'voice') !== '0';
+				mailInputs.sms.checked = uci.get('udx-mail', 'events', 'sms') !== '0';
+			});
+		}
+
+		function mailSave() {
+			return uci.load('udx-mail').then(function() {
+				var set = function(sec, k, v) { uci.set('udx-mail', sec, k, v); };
+				set('main', 'enabled', mailInputs.enabled.checked ? '1' : '0');
+				set('main', 'host', mailInputs.host.value.trim());
+				set('main', 'port', mailInputs.port.value.trim() || '465');
+				set('main', 'secure', mailInputs.secure.value);
+				set('main', 'user', mailInputs.user.value.trim());
+				set('main', 'password', mailInputs.password.value);
+				set('main', 'from', mailInputs.from.value.trim());
+				set('main', 'to', mailInputs.to.value.trim());
+				set('events', 'voice', mailInputs.voice.checked ? '1' : '0');
+				set('events', 'sms', mailInputs.sms.checked ? '1' : '0');
+				return uci.commit('udx-mail');
+			}).then(function() {
+				ui.addNotification(null, E('p', {},
+					_('Saved. udx-mail-notify picks it up on the next poll.')), 'info');
+			}).catch(function(e) {
+				ui.addNotification(null, E('p', {}, _('Save failed: ') + (e && e.message ? e.message : e)), 'error');
+			});
+		}
+
+		mailBox.appendChild(E('div', {class : 'cbi-section'}, [
+			E('h3', {}, [ _('Mail notifications') ]),
+			E('div', {class : 'cbi-value-description', style : 'margin-bottom:12px'},
+				[ _('Requires the udx-mail-notify service. Incoming calls and new SMS are mailed to the address below; the browser does not need to stay open.') ]),
+			mailField('enabled', _('Enable mail notification'), 'flag'),
+			mailField('host', _('SMTP server'), 'text', _('e.g. smtp.qq.com / smtp.163.com / smtp.gmail.com')),
+			mailField('port', _('SMTP port'), 'text', _('465 for SSL, 587 for STARTTLS')),
+			mailField('secure', _('Encryption'), 'select', '', [
+				[ 'ssl', 'SSL (465)' ],
+				[ 'starttls', 'STARTTLS (587)' ],
+				[ 'none', _('None (plain)') ]
+			]),
+			mailField('user', _('Account'), 'text', _('Usually the full mail address')),
+			mailField('password', _('Password / app token'), 'password',
+				_('QQ/163 require an app-specific token, not the login password.')),
+			mailField('from', _('From address'), 'text'),
+			mailField('to', _('To address'), 'text', _('Separate multiple recipients with commas.')),
+			mailField('voice', _('Notify on incoming call'), 'flag'),
+			mailField('sms', _('Notify on new SMS'), 'flag'),
+			E('div', {style : 'margin-top:12px'}, [
+				E('button', {
+					class : 'btn cbi-button cbi-button-apply',
+					click : ui.createHandlerFn(this, mailSave)
+				}, [ _('Save') ])
+			])
+		]));
+		mailLoad();
+		embed('mail', '_mail_box', mailBox);
 
 		/* ---------- 加载与 ws 刷新 ---------- */
 
