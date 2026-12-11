@@ -68,7 +68,10 @@ var CSS = [
 	/* 单元格留呼吸位：fixed 布局下默认 padding 会被挤掉，文字贴到隔壁列 */
 	'.udx-rt .th, .udx-rt .td { padding-left:8px; padding-right:8px; }',
 	'.udx-rt th:nth-child(1), .udx-rt td:nth-child(1) { width:38px; text-align:center; }',
-	'.udx-rt td:nth-child(2) { width:110px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }',
+	/* 号码列：th 和 td 必须同时给宽度。table-layout:fixed 的列宽由表头
+	 * 那一行的 th 决定，只写 td 时这一列会按内容撑开，留下大片空白。 */
+	'.udx-rt th:nth-child(2), .udx-rt td:nth-child(2) { width:104px; }',
+	'.udx-rt td:nth-child(2) { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }',
 	/* 收件箱 7 列：1选 2号码 3发送方 4时间 5内容 6状态 7操作
 	 * 宽屏（默认）给时间列 128px + nowrap，'2026/12/11 17:46:36' 一行放得下；
 	 * 窄屏再折行，避免宽屏也跟着断成三行。内容列不设宽度，自动吃剩余。 */
