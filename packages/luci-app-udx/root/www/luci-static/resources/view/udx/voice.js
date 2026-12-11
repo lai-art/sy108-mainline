@@ -48,6 +48,15 @@ var CSS = [
 	'.udx-vc-numloc.show { display:block; }',
 	/* 布局：拨号 tab 双卡栅格 */
 	'.udx-vc-grid {height:calc(100vh - 250px); display:flex;flex:1 1 auto; gap:16px;}',
+	/* 页内通话面板：拨号 tab 顶部，idle 时 display:none */
+	'.udx-call-panel { display:none; align-items:center; justify-content:space-between; gap:16px; padding:12px 16px; margin-bottom:12px; border-radius:8px; border:1px solid rgba(64,158,255,.35); background:rgba(64,158,255,.08); }',
+	'.udx-call-main { display:flex; align-items:center; gap:12px; min-width:0; }',
+	'.udx-call-icon { width:38px; height:38px; border-radius:50%; background:#409eff; display:flex; align-items:center; justify-content:center; flex:0 0 auto; }',
+	'.udx-call-icon .icon { width:18px; height:18px; background:#fff; border-radius:50%; }',
+	'.udx-call-num { font-size:1.25rem; font-weight:700; letter-spacing:.5px; line-height:1.2; word-break:break-all; }',
+	'.udx-call-meta { font-size:.85rem; opacity:.75; margin-top:2px; }',
+	'.udx-call-actions { display:flex; gap:10px; flex:0 0 auto; }',
+	'.udx-call-actions .cbi-button { min-width:88px; height:38px; }',
 	/* 卡片头/体：与 traffic.js 的 udx-tr-head/udx-tr-body 同款（局部定义） */
 	'.udx-vc-cardhead {height:40px; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:0.75rem 1rem 0.25rem; }',
 	'.udx-vc-cardhead h3 { margin:0; padding:0; font-size:1.05rem; font-weight:700; }',
@@ -219,6 +228,116 @@ function doCall(number) {
 
 /* 通话状态展示统一走全局来电条（udx-phone-bar.js），页内不再重复 */
 
+/* ==================== 页内通话面板 ====================
+ * 全局来电条在页面顶部、且只覆盖"来电/通话中"两种最简状态；语音页需要
+ * 一块能停在同一处、带号码/状态/时长/接听/挂断的面板，避免用户在拨号盘
+ * 和顶部条之间来回看。数据源与全局条一致：voice_status（WS phone 推送 +
+ * 2 秒兜底轮询），号码用 udxVoiceCrypto 解密。 */
+var callPanel = (function() {
+	var el = null, numEl = null, metaEl = null, btnAnswer = null, btnHangup = null;
+	var curState = '', startAt = 0, pollTimer = null;
+
+	function fmtDur(sec) {
+		sec = Math.max(0, sec | 0);
+		var m = Math.floor(sec / 60), s = sec % 60;
+		return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+	}
+
+	function plain(num) {
+		if (!num)
+			return '';
+		if (window.udxVoiceCrypto && num.indexOf('v1:') === 0) {
+			try { return window.udxVoiceCrypto.decrypt(num) || num; } catch (e) { return num; }
+		}
+		return num;
+	}
+
+	function render(s) {
+		if (!el)
+			return;
+		var st = (s && s.state) ? s.state : 'idle';
+		var prev = curState;
+		curState = st;
+
+		if (st === 'idle') {
+			el.style.display = 'none';
+			startAt = 0;
+			return;
+		}
+
+		el.style.display = 'flex';
+		if (prev !== st)
+			startAt = Date.now();
+
+		var num = plain(s && s.number);
+		numEl.textContent = num || _('Unknown number');
+
+		var txt;
+		if (st === 'incoming')
+			txt = _('Incoming call');
+		else if (st === 'dialing')
+			txt = _('Calling…');
+		else
+			txt = _('In call') + ' ' + fmtDur(Math.floor((Date.now() - startAt) / 1000));
+		metaEl.textContent = txt;
+
+		btnAnswer.style.display = (st === 'incoming') ? '' : 'none';
+		btnHangup.style.display = (st === 'incoming') ? 'none' : '';
+	}
+
+	function act(method) {
+		udx.execute(method, {}).then(function() {
+			refresh();
+		}).catch(function(e) {
+			udx.message(e.message || _('Operation failed'), 'error');
+		});
+	}
+
+	function refresh() {
+		return direct('voice_status').then(function(s) {
+			if (s)
+				render(s);
+		}).catch(function() {});
+	}
+
+	function build() {
+		numEl = E('div', { 'class' : 'udx-call-num' }, [ '' ]);
+		metaEl = E('div', { 'class' : 'udx-call-meta' }, [ '' ]);
+		btnAnswer = E('button', {
+			'class' : 'cbi-button cbi-button-positive',
+			'style' : 'display:none',
+			'click' : function(ev) { ev.preventDefault(); act('voice_answer'); }
+		}, [ _('Answer') ]);
+		btnHangup = E('button', {
+			'class' : 'cbi-button cbi-button-negative',
+			'click' : function(ev) { ev.preventDefault(); act('voice_hangup'); }
+		}, [ _('Hang up') ]);
+
+		el = E('div', { 'class' : 'cbi-section udx-call-panel', 'style' : 'display:none' }, [
+			E('div', { 'class' : 'udx-call-main' }, [
+				E('span', { 'class' : 'udx-call-icon' }, [ E('i', { 'class' : 'icon' }) ]),
+				E('div', {}, [ numEl, metaEl ])
+			]),
+			E('div', { 'class' : 'udx-call-actions' }, [ btnAnswer, btnHangup ])
+		]);
+
+		/* 1 秒心跳只负责刷新通话时长；状态本身由 WS + refresh 更新 */
+		pollTimer = null;
+		window.setInterval(function() {
+			if (!el || el.style.display === 'none')
+				return;
+			if (curState === 'active')
+				metaEl.textContent = _('In call') + ' ' + fmtDur(Math.floor((Date.now() - startAt) / 1000));
+		}, 1000);
+
+		refresh();
+		return el;
+	}
+
+	return { build : build, render : render, refresh : refresh };
+})();
+
+
 /* ws 单例：SPA 内多次进入语音页只维持一条连接（协议与 sms.js 一致） */
 var wsState = {socket : null, timer : null, token : null};
 
@@ -312,8 +431,9 @@ function ensureWS() {
 			else if (m.type === 'pong')
 				wsState.pongAt = Date.now();
 			else if (m.type === 'phone') {
-				/* 状态展示在全局来电条（udx-phone-bar 自行解密）；
-				 * 页内只管通话记录/联系人分组刷新 */
+				/* 页内通话面板 + 全局来电条都吃这一份状态 */
+				if (m.status)
+					callPanel.render(m.status);
 				if (m.status && m.status.state === 'idle')
 					loadCalllog().catch(function() {});
 			}
@@ -1245,9 +1365,12 @@ return view.extend({
 		rootKids.push(E('div', { 'class' : 'tabmenu cbi-section' }, [tabMenu]));
 
 		var root = E('div', {}, rootKids.concat([
-			panels.dial = E('div', { 'class' : 'udx-vc-grid' }, [
-				buildContacts(),
-				buildDialpad()
+			panels.dial = E('div', {}, [
+				callPanel.build(),
+				E('div', { 'class' : 'udx-vc-grid' }, [
+					buildContacts(),
+					buildDialpad()
+				])
 			]),
 			panels.settings = buildSettings(),
 			panels.recordings = buildRecordings()

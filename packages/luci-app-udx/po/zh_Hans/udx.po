@@ -2018,3 +2018,22 @@ msgstr "已保存。udx-mail-notify 下一轮轮询即生效。"
 msgid "Save failed: "
 msgstr "保存失败："
 
+
+msgid "Unknown number"
+msgstr "未知号码"
+
+msgid "Incoming call"
+msgstr "来电"
+
+msgid "Calling…"
+msgstr "正在呼叫…"
+
+msgid "In call"
+msgstr "通话中"
+
+msgid "Answer"
+msgstr "接听"
+
+msgid "Hang up"
+msgstr "挂断"
+
