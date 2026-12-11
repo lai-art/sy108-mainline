@@ -55,20 +55,35 @@ var CSS = [
 	'.udx-pager .udx-ellipsis { color:inherit; opacity:.6; }',
 	'.udx-pager .udx-jump { width:64px; cursor:text; }',
 	'.udx-msgcell { display:inline-block; max-width:100%; overflow-wrap:anywhere; word-break:break-word; }',
-	/* 桌面端固定布局分配列宽：内容列吃剩余宽度换行，操作列不被顶出；
-	 * 收件箱 7 列（含发送方）/已发送 6 列，nth-child 分别作用；
-	 * 移动端（<768px）保持 LuCI data-title 堆叠布局，不设列宽 */
-	'@media (min-width:768px) {',
-	'  .udx-rt { table-layout:fixed; width:100%; }',
-	'  .udx-rt th:nth-child(1), .udx-rt td:nth-child(1) { width:40px; text-align:center; }',
-	'  .udx-rt th:nth-child(2), .udx-rt td:nth-child(2) { width:110px; overflow-wrap:anywhere; }',
-	'  .udx-rt-inbox th:nth-child(3), .udx-rt-inbox td:nth-child(3) { width:120px; overflow-wrap:anywhere; }',
-	'  .udx-rt-inbox th:nth-child(4), .udx-rt-inbox td:nth-child(4) { width:150px; }',
-	'  .udx-rt-inbox th:nth-child(6), .udx-rt-inbox td:nth-child(6) { width:90px; }',
-	'  .udx-rt-inbox th:nth-child(7), .udx-rt-inbox td:nth-child(7) { width:110px; white-space:nowrap; }',
-	'  .udx-rt-sent th:nth-child(3), .udx-rt-sent td:nth-child(3) { width:150px; }',
-	'  .udx-rt-sent th:nth-child(5), .udx-rt-sent td:nth-child(5) { width:90px; }',
-	'  .udx-rt-sent th:nth-child(6), .udx-rt-sent td:nth-child(6) { width:110px; white-space:nowrap; }',
+	/* 表格里的内容列最多 3 行，完整内容点眼睛看详情（title 已带全文） */
+	'.udx-rt td .udx-msgcell { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }',
+	/* 固定表格布局：所有宽度都生效。原来只在 min-width:768px 里设
+	 * table-layout:fixed + 列宽，但侧边栏占 260px 后，960px 窗口的内容区
+	 * 只剩 ~690px，落回 auto 布局——浏览器把"内容"列压到极限，文字竖排，
+	 * 号码/时间被挤成两三行。这里改成始终 fixed + 显式列宽，
+	 * 只给"内容"列留 auto 吃剩余宽度。 */
+	'.udx-rt { table-layout:fixed; width:100%; }',
+	'.udx-rt th, .udx-rt td { overflow-wrap:anywhere; word-break:break-word; }',
+	'.udx-rt th:nth-child(1), .udx-rt td:nth-child(1) { width:38px; text-align:center; }',
+	'.udx-rt th:nth-child(2), .udx-rt td:nth-child(2) { width:100px; }',
+	/* 收件箱 7 列：1选 2号码 3发送方 4时间 5内容 6状态 7操作 */
+	'.udx-rt-inbox th:nth-child(3), .udx-rt-inbox td:nth-child(3) { width:90px; }',
+	'.udx-rt-inbox th:nth-child(4), .udx-rt-inbox td:nth-child(4) { width:106px; white-space:nowrap; }',
+	'.udx-rt-inbox th:nth-child(6), .udx-rt-inbox td:nth-child(6) { width:74px; }',
+	'.udx-rt-inbox th:nth-child(7), .udx-rt-inbox td:nth-child(7) { width:86px; white-space:nowrap; }',
+	/* 已发送 6 列：1选 2号码 3时间 4内容 5状态 6操作 */
+	'.udx-rt-sent th:nth-child(3), .udx-rt-sent td:nth-child(3) { width:106px; white-space:nowrap; }',
+	'.udx-rt-sent th:nth-child(5), .udx-rt-sent td:nth-child(5) { width:74px; }',
+	'.udx-rt-sent th:nth-child(6), .udx-rt-sent td:nth-child(6) { width:86px; white-space:nowrap; }',
+	'.udx-rt td:nth-child(2) { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }',
+	/* 更窄时先牺牲"发送方"和"状态"，把宽度让给内容 */
+	'@media (max-width:1100px) {',
+	'  .udx-rt-inbox th:nth-child(3), .udx-rt-inbox td:nth-child(3) { display:none; }',
+	'}',
+	'@media (max-width:900px) {',
+	'  .udx-rt-inbox th:nth-child(4), .udx-rt-inbox td:nth-child(4) { display:none; }',
+	'  .udx-rt-inbox th:nth-child(6), .udx-rt-inbox td:nth-child(6) { display:none; }',
+	'  .udx-rt-sent th:nth-child(5), .udx-rt-sent td:nth-child(5) { display:none; }',
 	'}',
 	'.udx-toolbar { display:flex; gap:8px; flex-wrap:wrap; margin:4px 0; }'
 ].join('\n');
