@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""udx-mail-notify — 来电 / 新短信 邮件通知常驻服务。
+
+设计要点：
+- 设备自带 python3.13 + smtplib + ssl，零额外依赖（apk 源在弱网常不可用）。
+- 轮询而不是 ubus 订阅：udx-cellulard 不发 ubus 事件，只写状态文件；
+  轮询间隔 3s（来电）/ 15s（短信），CPU 开销可忽略（设备 95% idle）。
+- 去重靠 state 文件（/var/run/udx-mail-state.json），重启后沿用，避免重复轰炸。
+- 同一事件最多通知一次；SMTP 失败记日志不重试（避免死循环刷屏）。
+
+UCI /etc/config/udx-mail:
+  config smtp 'main'
+      option enabled   '1'
+      option host      'smtp.qq.com'
+      option port      '465'
+      option secure    'ssl'        # ssl | starttls | none
+      option user      'a@qq.com'
+      option password  '授权码'
+      option from      'a@qq.com'
+      option to        'b@example.com'
+  config events 'events'
+      option voice     '1'
+      option sms       '1'
+"""
+
+import binascii
+import ctypes
+import json
+import os
+import smtplib
+import ssl
+import subprocess
+import sys
+import time
+from email.header import Header
+from email.mime.text import MIMEText
+from email.utils import formataddr, formatdate
+
+# ---- 号码解密 ----------------------------------------------------------
+# voice_status / calllog 里的号码是 AES-256-GCM 密文 "v1:<iv>:<ct>:<tag>"，
+# 密钥是 /etc/udx-phone/voice.key（32 字节 hex）。设备 Python 没有
+# cryptography/pycryptodome，但带 libcrypto.so.3 —— 直接用 ctypes 调 EVP。
+VOICE_KEY = '/etc/udx-phone/voice.key'
+EVP_CTRL_GCM_SET_IVLEN = 0x9
+EVP_CTRL_GCM_SET_TAG = 0x11
+
+_evp = None
+
+
+def _evp_lib():
+    global _evp
+    if _evp is None:
+        lib = ctypes.CDLL('libcrypto.so.3')
+        lib.EVP_CIPHER_CTX_new.restype = ctypes.c_void_p
+        lib.EVP_aes_256_gcm.restype = ctypes.c_void_p
+        lib.EVP_DecryptInit_ex.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                                           ctypes.c_void_p, ctypes.c_void_p,
+                                           ctypes.c_void_p]
+        lib.EVP_CIPHER_CTX_ctrl.argtypes = [ctypes.c_void_p, ctypes.c_int,
+                                            ctypes.c_int, ctypes.c_void_p]
+        lib.EVP_DecryptUpdate.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                                          ctypes.POINTER(ctypes.c_int),
+                                          ctypes.c_void_p, ctypes.c_int]
+        lib.EVP_DecryptFinal_ex.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                                            ctypes.POINTER(ctypes.c_int)]
+        lib.EVP_CIPHER_CTX_free.argtypes = [ctypes.c_void_p]
+        _evp = lib
+    return _evp
+
+
+def decrypt_number(s):
+    """密文 -> 明文号码；非密文或失败原样返回。"""
+    if not s or not s.startswith('v1:'):
+        return s
+    parts = s.split(':')
+    if len(parts) != 4:
+        return s
+    try:
+        iv = binascii.unhexlify(parts[1])
+        ct = binascii.unhexlify(parts[2])
+        tag = binascii.unhexlify(parts[3])
+        with open(VOICE_KEY, 'r') as f:
+            key = binascii.unhexlify(f.read().strip())
+        lib = _evp_lib()
+        ctx = lib.EVP_CIPHER_CTX_new()
+        out = ctypes.create_string_buffer(len(ct) + 16)
+        olen = ctypes.c_int(0)
+        flen = ctypes.c_int(0)
+        try:
+            lib.EVP_DecryptInit_ex(ctx, lib.EVP_aes_256_gcm(), None, None, None)
+            lib.EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, len(iv), None)
+            lib.EVP_DecryptInit_ex(ctx, None, None, key, iv)
+            lib.EVP_DecryptUpdate(ctx, out, ctypes.byref(olen), ct, len(ct))
+            lib.EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, len(tag), tag)
+            ok = lib.EVP_DecryptFinal_ex(ctx, ctypes.byref(out, olen.value),
+                                         ctypes.byref(flen))
+            if ok != 1:
+                return s
+            return out.raw[:olen.value + flen.value].decode('utf-8', 'replace')
+        finally:
+            lib.EVP_CIPHER_CTX_free(ctx)
+    except Exception:
+        return s
+
+STATE_PATH = '/var/run/udx-mail-state.json'
+SMS_HISTORY = '/run/udx-cellular/sms-history.json'
+LOG_TAG = 'udx-mail-notify'
+
+VOICE_INTERVAL = 3      # 秒
+SMS_INTERVAL = 15       # 秒
+
+
+def log(msg):
+    print('[%s] %s' % (LOG_TAG, msg), flush=True)
+
+
+def uci_get(key, default=''):
+    try:
+        out = subprocess.run(['uci', '-q', 'get', key],
+                             capture_output=True, text=True, timeout=5)
+        v = out.stdout.strip()
+        return v if v else default
+    except Exception:
+        return default
+
+
+def load_cfg():
+    return {
+        'enabled': uci_get('udx-mail.main.enabled', '0') == '1',
+        'host': uci_get('udx-mail.main.host'),
+        'port': int(uci_get('udx-mail.main.port', '465') or 465),
+        'secure': uci_get('udx-mail.main.secure', 'ssl'),
+        'user': uci_get('udx-mail.main.user'),
+        'password': uci_get('udx-mail.main.password'),
+        'from': uci_get('udx-mail.main.from'),
+        'to': uci_get('udx-mail.main.to'),
+        'voice': uci_get('udx-mail.events.voice', '1') == '1',
+        'sms': uci_get('udx-mail.events.sms', '1') == '1',
+    }
+
+
+def send_mail(cfg, subject, body):
+    if not (cfg['host'] and cfg['from'] and cfg['to']):
+        log('SMTP 未配置，跳过')
+        return False
+
+    msg = MIMEText(body, 'plain', 'utf-8')
+    msg['Subject'] = Header(subject, 'utf-8')
+    msg['From'] = formataddr(('SY108', cfg['from']))
+    # 支持逗号分隔的多个收件人
+    rcpts = [x.strip() for x in cfg['to'].split(',') if x.strip()]
+    msg['To'] = ', '.join(rcpts)
+    msg['Date'] = formatdate(localtime=True)
+
+    try:
+        if cfg['secure'] == 'ssl':
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            s = smtplib.SMTP_SSL(cfg['host'], cfg['port'], timeout=25, context=ctx)
+        else:
+            s = smtplib.SMTP(cfg['host'], cfg['port'], timeout=25)
+            if cfg['secure'] == 'starttls':
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+                s.starttls(context=ctx)
+        if cfg['user']:
+            s.login(cfg['user'], cfg['password'])
+        s.sendmail(cfg['from'], rcpts, msg.as_string())
+        s.quit()
+        log('已发送: %s' % subject)
+        return True
+    except Exception as e:
+        log('发送失败: %s' % e)
+        return False
+
+
+def read_state():
+    try:
+        with open(STATE_PATH, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def write_state(st):
+    try:
+        tmp = STATE_PATH + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(st, f)
+        os.replace(tmp, STATE_PATH)
+    except Exception as e:
+        log('状态写入失败: %s' % e)
+
+
+def voice_status():
+    try:
+        out = subprocess.run(['ubus', 'call', 'udx.cellular', 'voice_status'],
+                             capture_output=True, text=True, timeout=8)
+        return json.loads(out.stdout or '{}')
+    except Exception:
+        return {}
+
+
+def newest_sms():
+    """返回 (id, record) —— 取 inbox 里 received_at 最大的一条。"""
+    try:
+        with open(SMS_HISTORY, 'r', encoding='utf-8') as f:
+            d = json.load(f)
+    except Exception:
+        return None, None
+    best = None
+    for r in (d.get('inbox') or []):
+        if not isinstance(r, dict):
+            continue
+        ts = r.get('received_at') or 0
+        if best is None or ts > (best.get('received_at') or 0):
+            best = r
+    if not best:
+        return None, None
+    return best.get('id'), best
+
+
+def fmt_voice(num, direction):
+    return '号码: %s\n方向: %s\n时间: %s' % (
+        decrypt_number(num) or '(未知)', '来电' if direction == 'in' else '去电',
+        time.strftime('%Y-%m-%d %H:%M:%S'))
+
+
+def main():
+    log('启动')
+    cfg = load_cfg()
+    if not cfg['enabled']:
+        log('udx-mail.main.enabled=0，待配置后重启生效')
+    st = read_state()
+    # 首次运行只记录基线，不回灌历史短信
+    st.setdefault('sms_id', None)
+    st.setdefault('voice_state', 'idle')
+
+    last_voice = time.time()
+    last_sms = time.time()
+
+    # 初始化短信基线：避免把已有历史全部发一遍
+    if st.get('sms_id') is None:
+        sid, _ = newest_sms()
+        if sid:
+            st['sms_id'] = sid
+            write_state(st)
+            log('短信基线 id=%s' % sid[:12])
+
+    while True:
+        now = time.time()
+        cfg = load_cfg()  # 支持 uci commit 后无需重启
+
+        if now - last_voice >= VOICE_INTERVAL:
+            last_voice = now
+            v = voice_status()
+            state = v.get('state') or 'idle'
+            prev = st.get('voice_state') or 'idle'
+            if cfg['enabled'] and cfg['voice'] and state == 'incoming' and prev != 'incoming':
+                num = decrypt_number(v.get('number'))
+                send_mail(cfg, '【SY108】来电 %s' % (num or ''),
+                          fmt_voice(v.get('number'), v.get('direction') or 'in'))
+            if state != prev:
+                st['voice_state'] = state
+                write_state(st)
+
+        if now - last_sms >= SMS_INTERVAL:
+            last_sms = now
+            sid, rec = newest_sms()
+            if sid and sid != st.get('sms_id'):
+                st['sms_id'] = sid
+                write_state(st)
+                if cfg['enabled'] and cfg['sms'] and rec:
+                    body = '发送方: %s\n时间: %s\n\n%s' % (
+                        rec.get('sender') or rec.get('peer') or '(未知)',
+                        rec.get('timestamp') or '', rec.get('text') or '')
+                    send_mail(cfg, '【SY108】新短信 %s' % (rec.get('peer') or ''),
+                              body)
+
+        time.sleep(1)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(0)

@@ -1,0 +1,13 @@
+config smtp 'main'
+	option enabled '0'
+	option host 'smtp.qq.com'
+	option port '465'
+	option secure 'ssl'
+	option user ''
+	option password ''
+	option from ''
+	option to ''
+
+config events 'events'
+	option voice '1'
+	option sms '1'
