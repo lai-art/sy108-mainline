@@ -3738,14 +3738,7 @@ function otaOpen(){
 	if(!b)return;
 	b.innerHTML=
 		'<div class="mxf-top"><span>本地</span><b>'+MXF.esc(r.local||'--')+'</b><i>线上 '+MXF.esc(r.version||'--')+'</i></div>'
-		+'<div class="mxf-sec"><div class="mxf-h">下载线路<i>优先用设备代理，其次加速站</i></div>'
-		/* 设备侧分流状态：mihomo 在跑就直接借它的 7890 —— 国外走代理、国内直连，
-		   用户不用在电脑上填代理地址。没跑才提示去开。 */
-		+'<div class="ota-devpx" id="ota-devpx" style="font-size:12px;line-height:1.5;margin:2px 0 8px;color:var(--t2)">'
-		+(r.devproxy
-			? '设备代理：<b style="color:#16a34a">已运行</b> · GitHub / Google 等国外地址走代理，国内地址直连'
-			: '设备代理：<b>未运行</b> · 到「SY108 → 代理」启动 mihomo 后，检查更新和下载会自动分流')
-		+'</div>'
+		+'<div class="mxf-sec"><div class="mxf-h">下载线路<i>加速站或直连</i></div>'
 		+'<div class="mxf-acc">'
 		/* 默认勾选：直连的延迟低，但下几十 MB 的固件容易被中断/限速。
 		   首次打开就走加速，用户仍可在「下载加速」里取消（localStorage 会记住）。 */
@@ -3780,9 +3773,9 @@ function otaOpen(){
 			if(s.node)accSel.value=s.node;
 			if(s.url)accUrl.value=s.url;
 		}else{
-			/* 没有历史选择时按设备代理决定：mihomo 在跑就不叠加速站
-			   （否则等于"代理套中转"，多一跳还多一个失败点）。 */
-			accOn.checked=!r.devproxy;
+			/* 没有历史选择时默认开加速：设备侧代理已移除，直连 GitHub 下几十 MB
+			   容易被中断，加速站是唯一可用的线路。 */
+			accOn.checked=true;
 		}
 		accSync();
 	}
@@ -3870,7 +3863,7 @@ function otaOpen(){
 				var why=(rc==='6'||rc==='7'||rc==='28')
 					? '连不上下载服务器（国外线路不通）'
 					: ('下载失败（curl '+rc+'）');
-				setNote(why+'。到「SY108 → 代理」启动 mihomo 后会自动走代理重试，也可打开下面的「下载加速」','bad');
+				setNote(why+'。可打开上面的「启用 GitHub 下载加速」换条线路重试','bad');
 				dlBtn.disabled=false;dlBtn.textContent='重新下载';
 				return;
 			}
@@ -5592,35 +5585,21 @@ function rowsInit(){
 function row(r,t){
  var el=$('egr-'+t[0]);if(!el)return;
  var st='wait',ms='--',sub='检测中',w=0,v;
- var viaProxy=!!(r&&r.via==='proxy');
  if(r){
   if(r.ok){
-   if(viaProxy){
-    /* 走本地代理时后端给的是"首包"（tcp 那一段只是连 127.0.0.1:7890，
-       0.x ms，当延迟会显示成比国内还快）。代理链路的量级本来就是几百 ms
-       到秒级，阈值和进度条刻度都要另给一套，否则全是满格红条。 */
-    v=r.ttfb||r.total||0;
-    st=v<1200?'ok':(v<2500?'mid':'bad');
-    ms=v+' ms';
-    w=Math.max(6,Math.min(100,v/30));   /* 3s 满格 */
-    sub='经代理 · 合计 '+((r.total>=1000)?(r.total/1000).toFixed(1)+'s':r.total+'ms');
-   }else{
-    v=r.rtt||r.ttfb||r.total||0;
-    st=v<80?'ok':(v<200?'mid':'bad');
-    ms=v+' ms';
-    w=Math.max(6,Math.min(100,v/2));   /* 200ms 以上条就满了, 再长没有区分度 */
-    /* 行里只放"首包", 完整分段(DNS/TCP/TLS)进 title —— 122px 的列放不下三段,
-       硬塞会被 ellipsis 切掉一半, 看起来像数据坏了。 */
-    sub='首包 '+r.ttfb+'ms';
-   }
+   v=r.rtt||r.ttfb||r.total||0;
+   st=v<80?'ok':(v<200?'mid':'bad');
+   ms=v+' ms';
+   w=Math.max(6,Math.min(100,v/2));   /* 200ms 以上条就满了, 再长没有区分度 */
+   /* 行里只放"首包", 完整分段(DNS/TCP/TLS)进 title —— 122px 的列放不下三段,
+      硬塞会被 ellipsis 切掉一半, 看起来像数据坏了。 */
+   sub='首包 '+r.ttfb+'ms';
   }else{
    st='bad';ms='失败';sub=RC[r.rc]||('错误码 '+r.rc);
   }
  }
  el.setAttribute('data-st',st);
- el.title=!r?'':(viaProxy
-  ?('经本地代理 · 首包 '+r.ttfb+'ms · 合计 '+r.total+'ms'+(r.code?' · HTTP '+r.code:''))
-  :('DNS '+r.dns+'ms · TCP '+r.tcp+'ms · TLS '+r.tls+'ms · 首包 '+r.ttfb+'ms · 合计 '+r.total+'ms'+(r.code?' · HTTP '+r.code:'')));
+ el.title=!r?'':('DNS '+r.dns+'ms · TCP '+r.tcp+'ms · TLS '+r.tls+'ms · 首包 '+r.ttfb+'ms · 合计 '+r.total+'ms'+(r.code?' · HTTP '+r.code:''));
  var bar=el.querySelector('.eg-bar i');if(bar)bar.style.width=w+'%';
  tx(el.querySelector('.eg-m b'),ms);
  tx(el.querySelector('.eg-m small'),sub);
@@ -5631,8 +5610,8 @@ function sum(running){
   r=res[TARGETS[i][0]];
   if(r){
    n++;
-   /* 平均只算直连的几条：代理那条是"首包"，和国内 RTT 不是一个量纲，
-      混进去会把平均值拉到几百 ms，看着像整机变慢了。 */
+   /* 平均只算可达的几条（r.via 现在恒为 direct；保留判断是为了兼容旧缓存里的
+      代理样本 —— 那种样本的 rtt 是"首包"，和国内 RTT 不是一个量纲）。 */
    if(r.ok){ok++;if(r.via!=='proxy'){tot+=(r.rtt||r.ttfb||r.total||0);cnt++;}}
    /* rc=-100 是"后端没回包"的自造码, 见 run() 的失败分支 */
    if(r.rc===-100)none++;
@@ -5670,7 +5649,7 @@ function run(fresh){
  var x=new XMLHttpRequest();
  cur=x;
  x.open('GET',PROBE+(fresh?'?fresh=1':'?_='+Date.now()),true);
- x.timeout=24000;   /* 墙外三站改走代理后最坏 18 秒，15 秒会把成功也砍成失败 */
+ x.timeout=24000;   /* 后端探测脚本最坏一路 18 秒（墙外三站 All max-time），留 6 秒余量 */
  x.onreadystatechange=function(){
   if(x.readyState!==4)return;
   if(cur!==x)return;      /* 已经被 abort() 换掉的旧请求, 结果直接扔 */

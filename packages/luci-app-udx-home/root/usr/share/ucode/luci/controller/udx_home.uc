@@ -1477,12 +1477,9 @@ function _probe_one(dir, id, via) {
 	 * 那是"能连上但被挡"，跟"连不上"是两种故障，UI 要能分开说。 */
 	let ok = (rc == 0 && code >= 100 && code < 500);
 
-	/* 延迟取哪一段，取决于这一路是怎么走的：
-	 *   直连 —— tcp 就是到站点的 TCP 握手，可以当 RTT 用；
-	 *   本地代理（-x 127.0.0.1:7890）—— tcp 只是到回环上 mihomo 的握手，
-	 *   实测 0.3~0.9ms。拿它当延迟，墙外三站会显示「1ms」，比国内站还快，
-	 *   而同一行的「首包」是 950ms，自相矛盾（2026-12-04 用户实拍）。
-	 *   代理链路上真实能被感知的到达时间是首包，所以这里改用它。 */
+	/* 延迟统一取 tcp 段（到站点的 TCP 握手）。
+	 * 历史上还有一路本地代理（-x 127.0.0.1:7890），那一路的 tcp 只是到回环的握手，
+	 * 要用首包代替；设备侧代理移除后已不存在这条路，保留 via 参数只为兼容调用点。 */
 	let rtt = !ok ? 0 : ((via == 'proxy') ? ms(raw.ttfb) : ms(raw.tcp));
 
 	return {
@@ -1613,25 +1610,14 @@ function egress_probe() {
 	                     EG_DIR, (dev != null) ? dev : '')); }
 	catch (e) { }
 
-	let out = { ok: true, t: now, dev: dev, cached: false, targets: {}, pub: null, proxy: false };
+	let out = { ok: true, t: now, dev: dev, cached: false, targets: {}, pub: null };
+	/* 所有探测现在只有直连一路（设备侧代理 2026-12-11 移除），
+	 * 统一给 via='direct'，前端据此判断"别拿代理样本算平均延迟"。 */
 	for (let id in EG_TARGETS) {
 		let r = _probe_one(EG_DIR, id);
-		if (r != null) out.targets[id] = r;
-	}
-
-	/* 墙外三站：探测脚本在代理可用时会额外写 ytp/ggp/cfxp（经本地 7890 的结果）。
-	 * 代理直通才代表"能不能上外网"，直连那一路在 GFW 下必然失败，
-	 * 拿它当结论会让整窗显示三个红叉 —— 那是设备没问题的错觉。
-	 * 所以这里用代理结果覆盖直连结果，并用 via 标记走的哪条路，前端可据此说明。 */
-	let proxied = { yt: 'ytp', gg: 'ggp', cf: 'cfxp' };
-	for (let id in proxied) {
-		let p = _probe_one(EG_DIR, proxied[id], 'proxy');
-		if (p != null) {
-			p.via = 'proxy';
-			out.targets[id] = p;
-			out.proxy = true;
-		} else if (out.targets[id] != null) {
-			out.targets[id].via = 'direct';
+		if (r != null) {
+			r.via = 'direct';
+			out.targets[id] = r;
 		}
 	}
 	out.pub = _probe_pub(EG_DIR);
@@ -1644,39 +1630,16 @@ function egress_probe() {
 	http.write_json(out);
 }
 
-/* ---------- 设备侧代理（分流） ----------
- * 用户 2026-12-02：「谷歌那些国外网址都走代理，国内网址走直连」「没有找到设置
- * 代理的地方，不能在设备侧检查吗」。答案是不用在 PC 上设代理，设备自己能分流：
- *
- *   mihomo 的 mixed-port 7890 跑的是 rule 模式，规则里 RULE-SET,cn-domain,DIRECT
- *   命中 3328 条国内域名 → 直连；其余 MATCH,PROXY → 走代理。所以设备上任何 curl
- *   只要挂 `--proxy http://127.0.0.1:7890`，就自动变成「国外走代理、国内直连」，
- *   不需要逐个 URL 判断，也不需要用户在 PC 端填代理地址。
- *
- * 探测只看 7890 是否在监听：内核没起来端口就不在，不会误判成"能代理"。
- * 所有调用点都保留直连兜底 —— 代理半死不活时宁可慢一点，也不能让检查更新失败。 */
-function _dev_proxy_arg() {
-	let on = 0;
-	try { on = (system("netstat -lnt 2>/dev/null | grep -q ':7890'") == 0); } catch (e) { on = 0; }
-	return on ? '--proxy http://127.0.0.1:7890 ' : '';
-}
-
-/* 取一份 JSON：先走设备代理，失败（或没代理）再直连。
- * 返回 { j: 解析出的对象/null, via: 'proxy'|'direct' }。 */
+/* 取一份 JSON（直连）。
+ * 返回 { j: 解析出的对象/null, via: 'direct' }。
+ * 设备侧代理已于 2026-12-11 整体移除，这里不再探测 7890，也没有代理兜底分支。 */
 function _ota_get(url, out, max) {
-	let pa = _dev_proxy_arg();
-	let tries = pa ? [ pa, '' ] : [ '' ];
-	for (let p in tries) {
-		/* 走代理时加 --connect-timeout：代理进程假死时 8 秒就切直连，
-		   不要陪它耗到 -m 超时（下载 21MB 的那条路径另说）。 */
-		let ct = (p != '') ? '--connect-timeout 8 ' : '';
-		system(sprintf("curl -sS -m %d %s%s-H 'Accept: application/vnd.github+json' "
-		             + "-H 'User-Agent: sy108-ota' -o %s '%s' 2>/dev/null",
-		               max, p, ct, out, url));
-		let j = null;
-		try { j = json(_rd(out)); } catch (e) { j = null; }
-		if (type(j) == 'object') return { j: j, via: (p != '') ? 'proxy' : 'direct' };
-	}
+	system(sprintf("curl -sS -m %d -H 'Accept: application/vnd.github+json' "
+	             + "-H 'User-Agent: sy108-ota' -o %s '%s' 2>/dev/null",
+	               max, out, url));
+	let j = null;
+	try { j = json(_rd(out)); } catch (e) { j = null; }
+	if (type(j) == 'object') return { j: j, via: 'direct' };
 	return { j: null, via: 'direct' };
 }
 
@@ -1717,12 +1680,10 @@ function ota_check() {
 	let api = 'https://api.github.com/repos/lai-art/sy108-mainline/releases/latest';
 	let rel = null;
 	let via = 'direct';
-	/* 顺序：用户选的加速站 → 设备代理（mihomo 分流）→ 直连。
-	 * 设备代理这一档是 2026-12-02 加的：之前只能靠加速站，用户找不到"设代理"的
-	 * 地方，而设备上其实已经跑着 mihomo，直接借它出网就行。 */
+	/* 顺序：用户选的加速站 → 直连。设备侧代理（mihomo 7890）已于 2026-12-11 移除。 */
 	if (acc != '') {
-		let cmd = sprintf("curl -sS -m 10 %s-H 'Accept: application/vnd.github+json' "
-		                + "-H 'User-Agent: sy108-ota' -o %s '%s' 2>/dev/null", '', tmpf, acc + api);
+		let cmd = sprintf("curl -sS -m 10 -H 'Accept: application/vnd.github+json' "
+		                + "-H 'User-Agent: sy108-ota' -o %s '%s' 2>/dev/null", tmpf, acc + api);
 		try { system(cmd); } catch (e) { }
 		try { rel = json(_rd(tmpf)); } catch (e) { rel = null; }
 		if (type(rel) == 'object' && rel?.tag_name != null) via = 'accel';
@@ -1788,8 +1749,6 @@ function ota_check() {
 		ok: true,
 		update: update,
 		via: via,
-		/* 前端据此显示「设备代理：开」—— 用户不用再去 PC 上配代理 */
-		devproxy: (_dev_proxy_arg() != ''),
 		version: rtag,
 		local: local,
 		local_tag: ltag,
@@ -1866,12 +1825,6 @@ function ota_download() {
 	}
 	/* 加速只影响下载地址，不改变"拿哪一份"的判断 */
 	let acc = _ota_accel();
-	/* 没选加速站就走设备代理（mihomo 分流）。给了加速站就尊重用户选择，
-	   不再叠代理 —— 加速站本身已是国内可达的中转，再套一层只会更慢。
-	   挂上代理后 github.com / objects.githubusercontent.com 命中 MATCH,PROXY
-	   走代理，而规则里的国内域名仍然是 DIRECT，等于「墙外走代理、国内直连」。 */
-	let pa = acc ? '' : _dev_proxy_arg();
-	let ct = pa ? '--connect-timeout 10 ' : '';
 	system(sprintf('rm -f %s %s %s %s', OTA_BIN, OTA_RC, OTA_SUM, OTA_SHA));
 	writefile(OTA_START, '' + time());
 	/* 两件事都丢后台，请求立刻返回：
@@ -1880,18 +1833,14 @@ function ota_download() {
 	     ② 拉 sysupgrade.bin
 	   -L 不能省：release 的下载地址是 302 到 objects.githubusercontent.com，
 	   不带 -L 存下来的是那个跳转页，不是固件。
-	   代理那条失败（退出码非 0）就立刻用直连再拉一遍，-o 会截断重写，
-	   不会把半截文件和完整文件拼在一起。 */
+	   设备侧代理移除后只剩「加速站 / 直连」两条，不再有代理失败重试那一档。 */
 	let sums = '';
 	if (d?.sums != null) {
-		sums = sprintf('curl -sSL -m 60 %s-o %s "%s%s"', pa, OTA_SUM, acc, d.sums);
-		if (pa != '') sums += sprintf(' || curl -sSL -m 60 -o %s "%s%s"', OTA_SUM, acc, d.sums);
-		sums += '; ';
+		sums = sprintf('curl -sSL -m 60 -o %s "%s%s"', OTA_SUM, acc, d.sums) + '; ';
 	}
-	let dl = sprintf('curl -sSL -m 600 %s%s-o %s "%s%s"', pa, ct, OTA_BIN, acc, d.asset);
-	if (pa != '') dl += sprintf(' || curl -sSL -m 600 -o %s "%s%s"', OTA_BIN, acc, d.asset);
+	let dl = sprintf('curl -sSL -m 600 -o %s "%s%s"', OTA_BIN, acc, d.asset);
 	system(sprintf("sh -c '%s%s; echo $? > %s' >/dev/null 2>&1 &", sums, dl, OTA_RC));
-	http.write_json({ ok: true, total: d.size ?? 0, proxy: (pa != '') });
+	http.write_json({ ok: true, total: d.size ?? 0, proxy: false });
 }
 
 function ota_progress() {

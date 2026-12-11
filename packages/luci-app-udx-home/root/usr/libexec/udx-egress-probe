@@ -70,39 +70,11 @@ probe qq  'https://www.qq.com/'                     -A 'Mozilla/5.0' --connect-t
 # 1.1.1.1 直接走 IP：没有 DNS 段，用来区分「域名解析坏了」和「网络断了」
 probe cf  'https://1.1.1.1/cdn-cgi/trace'           -A 'Mozilla/5.0' --connect-timeout 2 --max-time 4 &
 
-# 墙外三站：直连必失败，走代理才有意义。
-# 原来这三个也走直连，界面上永远显示"失效"，用户看到只会以为设备坏了。
-# 现在分两路探：直连结果记 yt/gg/cfx，经本地代理的结果记 ytp/ggp/cfxp。
-# 前端按"代理优先、直连兜底"显示，并在标签里说明走的哪条路。
-PROXY=http://127.0.0.1:7890
-proxy_up() {
-	# 不能用 nc -z：本机 busybox 的 nc 是精简版（Usage: nc [IPADDR PORT]），
-	# 不认 -z，永远返回失败 —— 代理在跑也被判成没跑，三个墙外站点就一直红叉。
-	# 改用 curl 探端口：连得上就说明代理在听，顺便验证它真的能转发。
-	# --max-time 2，失败快点返回，不拖慢整个探测。
-	curl -s -o /dev/null --max-time 2 --proxy "$PROXY" \
-		'http://www.gstatic.com/generate_204' >/dev/null 2>&1 && return 0
-	# 代理在听但出不去（节点全挂）时，上面那条也会失败。
-	# 这种情况仍要按"代理在"处理 —— 至少要让用户看到代理尝试过并失败，
-	# 而不是连尝试都没做。用 /proc 判监听更宽容：
-	grep -q ':1ED2 ' /proc/net/tcp 2>/dev/null ||
-		grep -q ':1ED2 ' /proc/net/tcp6 2>/dev/null
-}
-if proxy_up; then
-	# 实测经代理：gstatic 1s、Google 4.6s、YouTube 12.2s、Cloudflare 14.6s。
-	# 原来和直连共用 4 秒上限，代理明明通也被判超时，界面上三个全红。
-	# 这里单独放宽到 16 秒；前端 XHR 超时同步提到 22 秒。
-	# 注意：HTTP 代理下 --connect-timeout 连 CONNECT 握手一起管，设了 3s/10s
-	# 就把本来 1~16 秒能通的站砍在 3s/10s（实测 total 恰好卡在这个数、rc28）。
-	# 所以走代理这三路**不要**给 connect-timeout，只靠 --max-time 兜底。
-	# 实测：Google 1.4s、YouTube 15.6s、Cloudflare 1.3s，给 18 秒留点余量。
-	probe ytp  'https://www.youtube.com/'            -A 'Mozilla/5.0' -x "$PROXY" --max-time 18 &
-	probe ggp  'https://www.google.com/generate_204' -A 'Mozilla/5.0' -x "$PROXY" --max-time 18 &
-	probe cfxp 'https://1.1.1.1/cdn-cgi/trace'       -A 'Mozilla/5.0' -x "$PROXY" --max-time 18 &
-else
-	probe yt   'https://www.youtube.com/'            -A 'Mozilla/5.0' --connect-timeout 2 --max-time 4 &
-	probe gg   'https://www.google.com/generate_204' -A 'Mozilla/5.0' --connect-timeout 2 --max-time 4 &
-fi
+# 墙外三站：只有直连一路。设备侧代理（mihomo 7890）已于 2026-12-11 移除，
+# 原来"经本地代理再探一次（ytp/ggp/cfxp）"的两路方案一并删掉。
+# 国内网络下这三站直连大概率失败 —— 那是真实网络状况，界面照实显示即可。
+probe yt   'https://www.youtube.com/'            -A 'Mozilla/5.0' --connect-timeout 2 --max-time 4 &
+probe gg   'https://www.google.com/generate_204' -A 'Mozilla/5.0' --connect-timeout 2 --max-time 4 &
 
 # 公网出口归属：三家**并发**取，各写各的文件，由控制器按优先级挑。
 #

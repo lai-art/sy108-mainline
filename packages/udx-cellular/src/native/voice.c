@@ -507,6 +507,20 @@ int voice_init(struct controller *c)
 {
 	char *raw = controller_at(c, "AT+CLIP=1", 8);
 	free(raw);
+	/* 开机先把初始状态落盘。voice-status.json 原先只在通话状态"变化"时写
+	 * （publish_locked 的调用点全在 dial/answer/hangup/来电/挂断/DTMF 路径），
+	 * 于是刷完机、第一次通话之前这个文件根本不存在 —— 2026-12-11 设备实测
+	 * /run/udx-cellular/ 下只有 apn-status.json / sms-history.json /
+	 * transport.json，没有 voice-status.json。后果是 voice_status 只能走
+	 * voice_status_load() 的兜底对象：没有 uptime，前端与来电条无法判断
+	 * "服务已就绪但待机"还是"服务刚起/没发布过状态"。
+	 * 这里补一次真实 idle 落盘，代价是一次小文件写。
+	 * 只在确实 idle 时写：若 modem 重连恰好发生在通话中，宁可保留旧的
+	 * active 状态，不要把通话状态覆盖成 idle（覆盖会让来电条提前收条）。 */
+	pthread_mutex_lock(&voice_lock);
+	if (!strcmp(voice_state, "idle"))
+		publish_locked();
+	pthread_mutex_unlock(&voice_lock);
 	return 0;
 }
 
@@ -643,9 +657,17 @@ J *voice_status_load(void)
 		json_object_put(o);
 		o = NULL;
 	}
+	/* 文件不存在分两种：服务还没起来（voice_init 之前），或 /run 被清过。
+	 * 原来这里无条件 available:true，等于把"从没采样过"报成"可用"，与
+	 * sms_status 的口径（stored_status 找不到就 available:false +
+	 * "Not sampled yet"）不一致，运维/前端也没法区分。
+	 * state 仍给 idle：来电条只读 state，缺字段会让它以为状态异常。 */
 	if (!o) {
 		o = json_object_new_object();
 		string(o, "state", "idle");
+		boolean(o, "available", false);
+		string(o, "error", "Not published yet");
+		return o;
 	}
 	boolean(o, "available", true);
 	return o;

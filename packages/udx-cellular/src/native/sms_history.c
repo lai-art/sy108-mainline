@@ -1102,6 +1102,14 @@ J *sms_execute(struct controller *c, const char *operation, J *args)
 {
 	if (transport_admit(&c->transport) < 0)
 		return NULL;
+	/* sms_refresh 由 operation 表登记（controller.c:57，family 5、无参数），但这里
+	 * 一直漏了分支，落到文件末尾的兜底 -> "Unknown SMS operation"。后果不只是报错：
+	 * sms-status.json 只在 sms_refresh() 里写（本文件 :581），所以「刷新」永远
+	 * 生成不出状态文件，sms_status 一直回 {available:false, "Not sampled yet"}，
+	 * 前端短信页永远空。2026-12-11 设备实测复现（operation_id 3/5 均为 accepted
+	 * 但 last_error=Unknown SMS operation、/run/udx-cellular/sms-status.json 不存在）。 */
+	if (!strcmp(operation, "sms_refresh"))
+		return sms_refresh(c);
 	if (!strcmp(operation, "sms_history") || !strcmp(operation, "sms_settings") ||
 	    !strcmp(operation, "sms_mark_read") || !strcmp(operation, "sms_delete_history"))
 		return history_execute(c, operation, args);

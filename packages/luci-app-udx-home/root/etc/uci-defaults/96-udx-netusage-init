@@ -12,7 +12,7 @@ mkdir -p "$d"
 {"limit_gb":0,"cycle_day":1}
 EOF
 
-# 目录加进 sysupgrade 保留列表由 mihomo 包的 95-mihomo-backup-list 负责，
-# 这里不重复，避免两个包互相覆盖同一份文件。
+# 目录跨 sysupgrade 的保留由本包的 lib/upgrade/keep.d/udx-netusage 负责
+# （列出 state.json / config.json 两个文件），这里只负责首次建目录和默认值。
 
 exit 0

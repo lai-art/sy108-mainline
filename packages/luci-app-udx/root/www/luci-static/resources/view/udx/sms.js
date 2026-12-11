@@ -78,6 +78,9 @@ var SVG_TRASH = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="tr
 /* ws 单例：SPA 内多次进入短信页只维持一条连接 */
 var wsState = {socket : null, timer : null, refresh : null, token : null};
 
+/* 上一次主动拉 modem 存量短信的时间（毫秒）。见 render() 里的 60 秒节流。 */
+var lastPullAt = 0;
+
 /* 会话 token 获取：luci.js v26 不注入 env.sessionid，sysauth cookie
  * path 又受限在 /cgi-bin/luci 且 HttpOnly——ws 握手带不上、JS 也读不到。
  * 唯一路径：先经 HTTP ubus（uhttpd-mod-ubus 已以 cookie 鉴权）调
@@ -872,6 +875,27 @@ return view.extend({
 		wsState.refresh = refreshAll;
 		ensureWS();
 		refreshAll();
+
+		/* 进入页面后台拉一次「设备侧（modem）存量短信」。
+		 * 本页列表读的是 sms_page -> 本地存档 sms-history.json，
+		 * 而新短信只在 CNMA 流程（sms_process_events）里归档 —— 刷机后、
+		 * 第一条新短信到达前，本地存档永远是空的，界面就是空列表。
+		 * sms_refresh 走 AT+CMGL=4 把 modem 里的短信全部归档并重写
+		 * sms-status.json，才是「刷新」的真语义（后端 sms_execute 原先漏了
+		 * 这个分支，会落到 Unknown SMS operation，已一并修掉）。
+		 * 它可能慢（全量读取，udx.js 给 240s），所以不阻塞首屏：
+		 * 先用本地存档渲染，拉完再 refreshAll 一次。
+		 * 60 秒节流：反复切 tab 不必每次都跑一遍 AT+CMGL=4。 */
+		if (Date.now() - lastPullAt > 60000) {
+			lastPullAt = Date.now();
+			udx.execute('sms_refresh', {}).then(function() {
+				return refreshAll();
+			}).catch(function(e) {
+				/* 无 SIM / modem 未就绪 / 被其他操作占用时会失败，属正常；
+				   不弹窗打断用户，列表继续显示本地存档。 */
+				console.warn('sms_refresh failed:', e && e.message ? e.message : e);
+			});
+		}
 
 		/* tab 标签挂 Badge（未读 / 失败）+ 点击 tab 即重新查询该文件夹 */
 		return m.render().then(function(node) {
