@@ -534,17 +534,28 @@ function _conns() {
 				if (match(tk, /^src=/)) push(srcs, substr(tk, 4));
 				else if (match(tk, /^dport=/) && port == null) port = substr(tk, 6);
 			}
+			/* 对端判定：
+			 * - IPv4 取第一个公网地址（NAT 之后只有回程那条是公网）；
+			 * - IPv6 没有 NAT，取「最后一个全局地址」才是对端，
+			 *   跳过 ::1 / fe80::/10（链路本地）/ fc00::/7（ULA，fdaa 就是本站）。
+			 * 分隔符用 '|'：IPv6 自带冒号，用 ':' 拼 key 再切回来会得到
+			 * "2409" + "895a:9d61:...:443" 这种假 IP。 */
 			let pub = null;
 			for (let s in srcs) {
-				/* ucode 的 index() 找不到时返回 -1 而不是 null，必须按 >=0 判 */
-				if (index(s, ':') >= 0) continue;   /* IPv6 记录不进 TOP5（按 IPv4 公网聚合） */
+				if (index(s, ':') >= 0) continue;
 				if (match(s, /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\.)/)) continue;
-				pub = s;
-				break;
+				if (pub == null) pub = s;
 			}
-			if (pub == null && length(srcs) > 0) pub = srcs[0];
+			if (pub == null) {
+				for (let s in srcs) {
+					if (index(s, ':') < 0) continue;
+					let lo = lc(s);
+					if (lo == '::1' || match(lo, /^fe[89ab]/) || match(lo, /^f[cd]/)) continue;
+					pub = s;	/* 取最后一个全局地址 */
+				}
+			}
 			if (pub == null) continue;
-			let key = pub + ':' + (port ?? '');
+			let key = pub + '|' + (port ?? '');
 			agg[key] = _int(agg[key], 0) + 1;
 		}
 	}
@@ -555,7 +566,7 @@ function _conns() {
 			if (bk == null || v > agg[bk]) bk = k;
 		}
 		if (bk == null) break;
-		let ci = index(bk, ':');
+		let ci = index(bk, '|');
 		let ip = (ci > 0) ? substr(bk, 0, ci) : bk;
 		let port = (ci > 0) ? substr(bk, ci + 1) : '';
 		push(top, { ip: ip, port: port, count: agg[bk] });

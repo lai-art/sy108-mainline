@@ -86,6 +86,7 @@ trap 'rmdir "$LOCK" 2>/dev/null' EXIT
 
 [ "$(get auto)" = "1" ] || exit 0
 mode=$(mode_now)
+log "probe start mode=$mode auto=$(get auto) trigger=$(get trigger) up=$(uptime_s)s"
 
 # First boot after flashing: the marker does not exist yet, so the image is
 # device by definition. Record that and skip the probe once, otherwise a

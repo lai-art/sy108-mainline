@@ -3,7 +3,7 @@ SY108_RECIPE_DIR := $(dir $(realpath $(lastword $(MAKEFILE_LIST))))
 include $(TOPDIR)/rules.mk
 PKG_NAME:=luci-app-udx-home
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=Apache-2.0
 SY108_SOURCE_PATHS := packages/luci-app-udx-home
 include $(SY108_RECIPE_DIR)../source.mk

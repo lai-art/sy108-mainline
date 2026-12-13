@@ -1,15 +1,33 @@
 #!/bin/sh /etc/rc.common
 # One-shot USB role probe per boot; the switch itself reboots the board, so
 # this must never be a procd respawning service.
+#
+# 12-12 刷机后实测：一次都没跑起来，日志里连一行都没有。两个成因都堵掉：
+#   1) 用 setsid 拉起探测，rc 收尾时不会把它 SIGHUP 带走；
+#   2) 包里同时带了 /etc/rc.d/S99sy108-usb-auto 软链，即使 enable 没跑到
+#      也一定会在 boot 阶段被 rcS 调起（脚本按 start|boot 都认）。
+# 探测自带 /var/lock 锁，重复调用只会空跑。
 
 START=99
 STOP=10
 USE_PROCD=0
 
 start() {
-	[ -x /usr/libexec/sy108-usb-auto ] && /usr/libexec/sy108-usb-auto >/dev/null 2>&1 &
+	# 先记一行：排查时第一件事就是看这一行在不在。
+	printf '%s init-start\n' "$(date '+%F %T')" >> /etc/sy108-usb-auto.log
+	[ -x /usr/libexec/sy108-usb-auto ] || return 0
+	setsid /usr/libexec/sy108-usb-auto >/dev/null 2>&1 &
+	return 0
 }
 
 boot() {
 	start
 }
+
+# 直接以普通 sh 方式跑（sh /etc/init.d/sy108-usb-auto）时也认 start|boot。
+case "${1:-}" in
+start|boot)
+	# 只有不是经 rc.common 分发时才走到这里（经分发时 rc.common 已 exit）。
+	[ -n "${initscript:-}" ] || { start; exit 0; }
+	;;
+esac

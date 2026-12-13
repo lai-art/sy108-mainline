@@ -86,16 +86,21 @@ status)
 	k_ok host && h=yes
 	k_ok device && d=yes
 	boot=$(vol_dev "$BOOT_NAME") || boot=none
-	printf 'mode=%s\nhost_ready=%s\ndevice_ready=%s\nhost_size=%s\ndevice_size=%s\nboot=%s\nauto=%s\ntrigger=%s\n' \
-		"$(mode_now)" "$h" "$d" "$(k_size host)" "$(k_size device)" "$boot" \
+	# running = 现在这个内核跑的是什么角色。device 内核会注册 UDC，
+	# host 内核没有 UDC（DTB 里 dr_mode=host），所以按 UDC 在不在判最准，
+	# 比读标记靠谱（标记是「下次开机要进哪个」，不是「现在在哪个」）。
+	run=host
+	[ -e /sys/class/udc/29100000.usb ] && run=device
+	printf 'mode=%s\nrunning=%s\nhost_ready=%s\ndevice_ready=%s\nhost_size=%s\ndevice_size=%s\nboot=%s\nauto=%s\ntrigger=%s\n' \
+		"$(mode_now)" "$run" "$h" "$d" "$(k_size host)" "$(k_size device)" "$boot" \
 		"$(uci -q get sy108_usbmode.state.auto 2>/dev/null)" \
 		"$(uci -q get sy108_usbmode.state.trigger 2>/dev/null)"
 	;;
-set)
+set|stage)
 	want="${2:-}"
 	case "$want" in
 	host|device) ;;
-	*) die "usage: $0 set host|device | auto on|off | probe" ;;
+	*) die "usage: $0 set|stage host|device | auto on|off | probe" ;;
 	esac
 	# The device kernel is never shipped: dump the running one before leaving
 	# device mode, otherwise host -> device has nothing to write back and the
@@ -108,6 +113,14 @@ set)
 	fi
 	echo "writing $(k_size "$want") bytes of $want kernel into $(vol_dev "$BOOT_NAME")"
 	write_kernel "$want"
+	# 标记文件只是给人看的快照，真正的状态在 uci 里，顺手同步。
+	uci set "sy108_usbmode.state.mode=$want"
+	uci commit sy108_usbmode
+	# stage 只落盘不重启：留给下一次上电，适合"先准备好、再手动断电"的场合。
+	if [ "$1" = "stage" ]; then
+		echo "kernel written; next power-on boots $want (no reboot now)"
+		exit 0
+	fi
 	echo "kernel written, rebooting into $want"
 	if [ -x /usr/sbin/udx-runtime ]; then
 		/usr/sbin/udx-runtime --reboot openwrt
@@ -144,6 +157,6 @@ probe)
 	exec /usr/libexec/sy108-usb-auto
 	;;
 *)
-	die "usage: $0 status | set host|device | auto on|off | probe"
+	die "usage: $0 status | set|stage host|device | auto on|off | probe"
 	;;
 esac

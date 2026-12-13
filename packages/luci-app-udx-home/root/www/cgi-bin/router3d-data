@@ -11,7 +11,8 @@
 #      SY108 只有两个接口：wwan0(蜂窝数据, WAN) 与 br-usb(USB gadget 管理口, LAN)。
 #   2. 没有 /etc/config/network，网络是运行时由 netifd 建的，不能用 uci 查。
 #   3. 没有 mwrt-usbinfo / mwrt-clients 这类私有脚本，USB 与在线设备自己算。
-#   4. 无 HNAT（MTK 特性）、无 conntrack 用户态工具，conns 字段固定 0。
+#   4. 无 HNAT（MTK 特性）、无 conntrack 用户态工具；conns 改读内核计数
+#      /proc/sys/net/netfilter/nf_conntrack_count（读不到再数 /proc/net/nf_conntrack）。
 #   5. 机型固定 TR3000（3D 图先用 TR3000 的，后续换 SY108 实物图）。
 #
 # 输出与 mwrt 原版字段保持同名同类型，前端 JS 无需改动。
@@ -132,8 +133,24 @@ for d in /sys/bus/usb/devices/[0-9]*-*; do
 	us=$(rd "$d/speed"); case "$us" in ''|*[!0-9.]*) us=0 ;; esac
 	us=${us%%.*}
 	is_num "$us" || us=0
-	# 类型判型：MT7921AU(0e8d:7961) 是无线网卡；其余按 generic。
-	ut="generic"
+	# 类型判型：先看接口驱动名 —— RTL8153B=r8152 / AX88179=ax88179_178a /
+	# CDC-NCM=cdc_ncm / CDC-ECM=cdc_ether / ASIX=asix / RNDIS=rndis_host；
+	# 再看存储/声卡/HID/摄像头；最后才退回 generic。原来只认 MT7921AU，
+	# 插普通 USB 网卡会被当成 generic「USB 设备」，前端看不出是网卡。
+	ut="generic"; drv=""
+	for idir in "$d":*; do
+		[ -d "$idir" ] || continue
+		lnk=$(readlink "$idir/driver" 2>/dev/null) || continue
+		drv=${lnk##*/}
+		break
+	done
+	case "$drv" in
+		r8152|ax88179_178a|cdc_ncm|cdc_ether|asix|rndis_host) ut="nic" ;;
+		usb-storage|uas) ut="storage" ;;
+		snd-usb-audio) ut="audio" ;;
+		usbhid) ut="hid" ;;
+		uvcvideo) ut="video" ;;
+	esac
 	if [ "$uv" = "0e8d" ] && [ "$up" = "7961" ]; then ut="nic"; fi
 	usb_x=""
 	if [ "$ut" = "nic" ]; then
@@ -229,6 +246,16 @@ CLIENTS=$( ( awk '{print $2}' /tmp/dhcp.leases 2>/dev/null; \
            | tr 'A-F' 'a-f' | sort -u | grep -c . )
 is_num "$CLIENTS" || CLIENTS=0
 
+# --- conntrack count -------------------------------------------------------
+# 盒子上没有 conntrack 用户态工具，但内核计数一直有：nf_conntrack_count 就是
+# 当前条目数。内核没开 NF_CONNTRACK_PROCFS 时退回数 /proc/net/nf_conntrack
+# 的非空行（没有该文件时 grep 报错、$? 非 0，照样兜底成 0）。
+CONNS=$(cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null)
+if ! is_num "$CONNS"; then
+	CONNS=$(grep -c . /proc/net/nf_conntrack 2>/dev/null)
+fi
+is_num "$CONNS" || CONNS=0
+
 # --- modem (no AT!) --------------------------------------------------------
 # 只报「有没有模组」，详细状态由 modem_ctrl 4 秒轮询提供。
 # 判据：wwan0 存在即认为有蜂窝模组（SY108 的数据口就是它）。
@@ -253,6 +280,7 @@ STOR_TOTAL=$(fixnum "$STOR_TOTAL")
 STOR_USED=$(fixnum "$STOR_USED")
 STOR_FREE=$(fixnum "$STOR_FREE")
 CLIENTS=$(fixnum "$CLIENTS")
+CONNS=$(fixnum "$CONNS")
 WANPFX=$(fixnum "$WANPFX")
 LANPFX=$(fixnum "$LANPFX")
 WRX=$(fixnum "$WRX")
@@ -276,7 +304,7 @@ KERNEL=$(uname -r 2>/dev/null)
 printf '{"model":"%s","board":"%s","fw":"%s","kernel":"%s","uptime":%s,"cpu":{"load1":%s,"ncpu":%s},"mem":{"total":%s,"avail":%s},"temp":%s,"storage":{"total":%s,"used":%s},"clients":%s,"conns":%s,"wan_ip":"%s","wan_pfx":%s,"lan_ip":"%s","lan_pfx":%s,"wan_rx":%s,"wan_tx":%s,"ports":[%s],"usb":[%s],"egress":{"dev":"%s","kind":"%s","gw":"%s"},"wan_proto":"%s","wan_addr":"%s","modem":{"present":%s,"modconf":"%s","sim_sel":"%s","csq":%s},"wifi":%s,"wlb":%s,"aplay":%s,"lat":{"v4":%s,"v6":%s,"at":%s}}\n' \
 	"$(json_str "$MODEL")" "$(json_str "$BOARD")" "$(json_str "$FW")" "$(json_str "$KERNEL")" "$UPTIME" \
 	"$LOAD1" "$NCPU" "$MEM_TOTAL" "$MEM_AVAIL" "$TEMP" "$STOR_TOTAL" "$STOR_USED" \
-	"$CLIENTS" 0 \
+	"$CLIENTS" "$CONNS" \
 	"$(json_str "$WANIP")" "$WANPFX" "$(json_str "$LANIP")" "$LANPFX" "$WRX" "$WTX" \
 	"$port_json" "$usb_json" \
 	"$(json_str "$TRDEV")" "$EGK" "$(json_str "$WANGW")" "$WANPROTO" "$(json_str "$WANADDR")" \
