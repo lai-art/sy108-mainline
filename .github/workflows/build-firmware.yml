@@ -74,7 +74,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Install headers (openssl / json-c / alsa / lz4)
         run: |
           sudo apt-get update -qq
@@ -103,7 +103,7 @@ jobs:
         profile: [main, recovery]
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
           # fetch-depth: 0 只保证历史和分支取全，**tag 引用**在"按 tag 触发"的那次
@@ -118,7 +118,7 @@ jobs:
       # downloads 单独一份缓存：源码包和 feeds 快照跟 packages/tools 的改动无关，
       # 混在构建树缓存里就意味着改一行 Makefile 也要重新下 ~1 GB。
       - name: Cache source downloads
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: out/downloads
           key: sy108-downloads-${{ hashFiles('manifests/*.json', 'integration/openwrt/**') }}
@@ -126,7 +126,7 @@ jobs:
             sy108-downloads-
 
       - name: Cache build tree and downloads
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             out/openwrt-build
@@ -199,7 +199,7 @@ jobs:
 
       - name: Upload host-kernel log on failure
         if: failure() && matrix.profile == 'main'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ env.ARTIFACT_PREFIX }}-build-log-host-kernel-${{ env.BUILD_STAMP }}
           path: build-host-kernel.log
@@ -243,7 +243,7 @@ jobs:
       # be pulled back for diagnosis.
       - name: Upload build log on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ env.ARTIFACT_PREFIX }}-build-log-${{ matrix.profile }}-${{ env.BUILD_STAMP }}
           path: build-${{ matrix.profile }}.log
@@ -343,7 +343,7 @@ jobs:
           echo "USB3 LPM quirks present and fixed-${want} role verified in $dtb"
 
       - name: Upload ${{ matrix.profile }} artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ env.ARTIFACT_PREFIX }}-${{ matrix.profile }}-${{ env.BUILD_STAMP }}
           path: artifact/${{ matrix.profile }}
@@ -361,7 +361,7 @@ jobs:
       BUILD_STAMP: ${{ needs.meta.outputs.build_stamp }}
     steps:
       - name: Download artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: artifact
 
@@ -376,7 +376,7 @@ jobs:
           mv artifact/${{ env.ARTIFACT_PREFIX }}-recovery-${{ env.BUILD_STAMP }}/SHA256SUMS artifact/${{ env.ARTIFACT_PREFIX }}-recovery-${{ env.BUILD_STAMP }}/SHA256SUMS-recovery
 
       - name: Publish release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             artifact/${{ env.ARTIFACT_PREFIX }}-main-${{ env.BUILD_STAMP }}/sysupgrade.bin
