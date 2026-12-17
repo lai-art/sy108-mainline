@@ -644,6 +644,37 @@ function servingCell(status) {
     }
     return null;
 }
+/* 服务小区按制式拆开：NSA（EN-DC）下 LTE 锚点和 NR 辅载波同时存在，
+ * servingCell() 的 preferNr 只返回 NR，看不到 LTE 锚点。 */
+function servingCells(status) {
+    var c = cellular(status), cells = c.cells || [];
+    var lte = null, nr = null;
+    cells.forEach(function(x) {
+        if (!x.serving || !x.arfcn)
+            return;
+        if (x.rat === 'nr' && !nr)
+            nr = x;
+        else if (x.rat === 'lte' && !lte)
+            lte = x;
+    });
+    return { lte : lte, nr : nr };
+}
+/* LTE + NR 双连接（5G NSA / EN-DC）判定。
+ * 口径参考 UDX710-TOOLS 老前端（AT+SPENGMD=0,6,0 LTE + 0,14,1 NR 都有效）：
+ * LTE 服务小区有效 && NR 服务小区有效 → 5G NSA；只有 NR → 5G NR（SA）；
+ * 只有 LTE → 4G LTE。不能拿 nr_capability 配置当判据 —— 那是“允许什么”，
+ * 不是“当前连上了什么”。 */
+function networkType(status) {
+    var s = servingCells(status), lte = s.lte, nr = s.nr;
+    if (lte && nr)
+        return { kind : 'nsa', label : _('5G NSA'),
+                 band : [ lte.band, nr.band ].filter(Boolean).join('+'), cell : nr };
+    if (nr)
+        return { kind : 'nr', label : _('5G NR'), band : nr.band || null, cell : nr };
+    if (lte)
+        return { kind : 'lte', label : _('4G LTE'), band : lte.band || null, cell : lte };
+    return { kind : '', label : null, band : null, cell : null };
+}
 function sessionReadonly() {
     try {
         var s = L.env && (L.env.session || L.env.acl);
@@ -1478,6 +1509,8 @@ return baseclass.extend({
     /* status access */
     cellular : cellular,
     servingCell : servingCell,
+    servingCells : servingCells,
+    networkType : networkType,
     canOperate : canOperate,
     readonlyReason : readonlyReason,
     accumulateEvents : accumulateEvents,

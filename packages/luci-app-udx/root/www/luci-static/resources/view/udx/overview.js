@@ -209,14 +209,15 @@ return view.extend({
             return BRANDS[op.brand] ? _(BRANDS[op.brand])
                                     : (op.name || op.short_name || null);
         }
+        /* 5G NSA / 5G NR / 4G LTE：按「LTE 服务小区 + NR 服务小区是否同时存在」
+         * 判（udx.networkType），不看 nr_capability 配置——配置只是允许什么，
+         * 不代表当前真连上了。双连接时 LTE 锚点和 NR 辅载波同时 serving。 */
         function ratText(d) {
+            var nt = udx.networkType(d);
+            if (nt.label)
+                return nt.label;
             var cell = udx.servingCell(d) || {};
-            if (!cell.rat)
-                return null;
-            if (cell.rat === 'nr')
-                return ((c(d).nr_capability || {}).mode === 'nsa_only') ? _('5G NSA')
-                                                                        : _('5G NR');
-            return (cell.rat === 'lte') ? _('4G LTE') : String(cell.rat).toUpperCase();
+            return cell.rat ? String(cell.rat).toUpperCase() : null;
         }
         /* Signal ring: an SVG gauge drawn with udx.svgEl (SVG namespace) so it
          * paints correctly. The arc is a stroked <circle> whose dash is set to
@@ -679,7 +680,8 @@ return view.extend({
 
         function update(d) {
             snapshot = d;
-            var cellular = c(d), cell = udx.servingCell(d) || {}, simState = (cellular.sim || {}).state;
+            var cellular = c(d), cell = udx.servingCell(d) || {},
+                nt = udx.networkType(d), simState = (cellular.sim || {}).state;
             var live = cellular.state === 'pdp_active';
 
             paintBanner(d);
@@ -779,7 +781,7 @@ return view.extend({
             ringSinr.value.style.color = sq ? sq.color : '';
             var bandwidth = (cell.bandwidth_mhz === undefined || cell.bandwidth_mhz === null)
                                 ? null : cell.bandwidth_mhz + ' MHz';
-            ringBand.set([ cell.band || cell.band_candidates, bandwidth ]
+            ringBand.set([ nt.band || cell.band || cell.band_candidates, bandwidth ]
                              .filter(function(x) {
                                  return x !== null && x !== undefined && x !== '';
                              }).join(' · ') || _('Not available'));
