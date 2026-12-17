@@ -72,12 +72,21 @@ int radio_begin(struct controller *c, struct radio_change *change)
 	change->enabled = state == 1 && radio_enabled(c);
 	change->wanted = c->want_data;
 	c->want_data = false;
+	/* 先 SFUN=5 关射频（飞行模式），再 controller_disconnect 收尾。
+	 * 顺序不能反：controller_disconnect() 在 AT+CGACT? 读回 active>0 时
+	 * 会发 AT+CGACT=0,1，超时只有 50s。2026-12-17 真机复现：SA-only、
+	 * n41 RSRP -108 dBm 时该命令超时（日志 "at-uncertain: AT response
+	 * timed out; no command replay (AT+CGACT=0,1)"，操作进入 uncertain），
+	 * 后续 radio/at_debug 全部 busy，数据也起不来，只能重启恢复。
+	 * 先 SFUN=5 让模组自己拆掉 PDP，切模式流程里 AT+CGACT? 读回 0，
+	 * 就不会再发 CGACT=0,1。advanced.c 的注释也一直写的是
+	 * "radio_begin() 的第一件事是 AT+SFUN=5"。 */
+	if (state == 1 && radio_command(c, "AT+SFUN=5", 50) < 0)
+		return -1;
 	J *result = controller_disconnect(c, false);
 	if (!result)
 		return -1;
 	json_object_put(result);
-	if (state == 1 && radio_command(c, "AT+SFUN=5", 50) < 0)
-		return -1;
 	state = radio_state(c);
 	if (state < 0)
 		return -1;
