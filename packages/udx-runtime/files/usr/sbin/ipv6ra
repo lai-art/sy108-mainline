@@ -6,21 +6,26 @@
 # 默认路由到期被删 → 有 v6 地址却没有 default 路由，v4 正常」。SY108 上
 # 默认路由由 odhcp6c / netifd 管理（proto static metric 512，本身不带
 # expires），所以这里**不改写主路由** —— 改写会和 netifd 每次收 RA 时的
-# 更新互相覆盖，路由在两种 proto 之间来回变。本脚本只做一件事：
+# 更新互相覆盖，路由在两种 proto 之间来回变。本脚本做三件事：
 #
-#   在 $IFACE 上加一条低优先级、永不过期的备用默认路由：
-#       default via <gw> dev wwan0 metric 2048
-#
-#   主路由在时永远走主路由（metric 512 胜过 2048）；主路由被删的瞬间备用
-#   路由接管，IPv6 断网窗口为 0；主路由回来后自动让位。备用路由不再需要时
-#   用 --remove 删除。
+#   1) 在 $IFACE 上加一条低优先级、永不过期的备用默认路由：
+#          default via <gw> dev wwan0 metric 2048
+#      主路由在时永远走主路由（metric 512 胜过 2048）；主路由被删的瞬间备用
+#      路由接管，IPv6 断网窗口为 0；主路由回来后自动让位。
+#   2) RS 心跳：每 RS_HEARTBEAT 秒（默认 300）发一次 rdisc6 要 RA，既确认
+#      网关没变，也让上游/odhcp6c 看到新的 RA。运营商只回 RS 不发周期性 RA
+#      时，这一步就是保活。
+#   3) 失败升级链：连续 FAIL_THRESHOLD 轮（默认 3）IPv6 ping 不通 →
+#      先 `ifup wan6`（只重启 odhcp6c，约 10s，v4 基本不断；冷却 10 分钟），
+#      还不行再整个重拨 wan（ifdown+ifup，冷却 30 分钟）。只在连续失败时动手，
+#      正常的短抖动不会触发。
 #
 # 网关按以下顺序确定：
 #   1. 当前主路由的 via
 #   2. 已有备用路由的 via（沿用上次）
-#   3. rdisc6 发 RS 取 RA 的源地址（同一个 RA 也会被 odhcp6c 收到，顺带帮它
-#      重建主路由；2026-12-21 真机实测 0.05s 就回 RA，from fe80::1）
+#   3. rdisc6 发 RS 取 RA 的源地址（2026-12-21 真机实测 0.05s 就回 RA）
 #   4. $RUN_DIR/gw 记录的上次网关
+#   5. GW_FALLBACK（默认空；SY108 的 conf 里填 fe80::1，都没有时才用）
 #
 # 用法：
 #   ipv6ra             修复一次（同 --once）
@@ -40,6 +45,11 @@ IFACE=${IFACE:-wwan0}
 BACKUP_METRIC=${BACKUP_METRIC:-2048}
 PING_TARGET=${PING_TARGET:-2400:3200::1}
 WATCH_INTERVAL=${WATCH_INTERVAL:-120}
+RS_HEARTBEAT=${RS_HEARTBEAT:-300}
+FAIL_THRESHOLD=${FAIL_THRESHOLD:-3}
+WAN6_COOLDOWN=${WAN6_COOLDOWN:-600}
+WAN_REDIAL_COOLDOWN=${WAN_REDIAL_COOLDOWN:-1800}
+GW_FALLBACK=${GW_FALLBACK:-}
 RUN_DIR=${RUN_DIR:-/run/ipv6ra}
 LOG=${LOG:-/run/ipv6ra.log}
 RDISC6=${RDISC6:-/usr/bin/rdisc6}
@@ -118,6 +128,74 @@ install_backup() {
 	return 0
 }
 
+# 连续失败计数：成功即清零
+reset_fail() {
+	[ -f "$RUN_DIR/fail" ] && echo 0 >"$RUN_DIR/fail"
+}
+
+# RS 心跳：到点就发一次 RS 要 RA（一次 ~0.05s，无 RA 时最多 3s 超时）
+rs_heartbeat() {
+	cur_gw="$1"
+	now=$(date +%s)
+	last=$(cat "$RUN_DIR/rs_ts" 2>/dev/null || echo 0)
+	[ $((now - last)) -lt "$RS_HEARTBEAT" ] && return 0
+	echo "$now" >"$RUN_DIR/rs_ts"
+	if ra_query; then
+		if [ "$RA_GW" != "$cur_gw" ]; then
+			say "RS 心跳: RA 给出新网关 $RA_GW（原 $cur_gw），更新备用路由"
+			echo "$RA_GW" >"$RUN_DIR/gw"
+			install_backup "$RA_GW"
+		else
+			say "RS 心跳: RA 正常 gw=$RA_GW lifetime=${RA_LIFE}s"
+		fi
+	else
+		say "RS 心跳: 未收到 RA（保留备用路由 via $cur_gw）"
+	fi
+}
+
+# 失败升级链。返回 0 表示动作后恢复连通，1 表示仍未恢复/未到条件
+escalate() {
+	n=$(cat "$RUN_DIR/fail" 2>/dev/null || echo 0)
+	n=$((n + 1))
+	echo "$n" >"$RUN_DIR/fail"
+	if [ "$n" -lt "$FAIL_THRESHOLD" ]; then
+		return 1
+	fi
+	now=$(date +%s)
+	last6=$(cat "$RUN_DIR/last_wan6" 2>/dev/null || echo 0)
+	lastw=$(cat "$RUN_DIR/last_wan" 2>/dev/null || echo 0)
+	if [ $((now - last6)) -ge "$WAN6_COOLDOWN" ]; then
+		echo "$now" >"$RUN_DIR/last_wan6"
+		echo 0 >"$RUN_DIR/fail"
+		say "连续 ${n} 次 IPv6 不通 → ifup wan6（冷却 ${WAN6_COOLDOWN}s）"
+		ifup wan6 >/dev/null 2>&1
+		sleep 3
+		if ping6_ok; then
+			say "ifup wan6 后 IPv6 恢复"
+			return 0
+		fi
+		say "ifup wan6 后仍不通"
+		return 1
+	fi
+	if [ $((now - lastw)) -ge "$WAN_REDIAL_COOLDOWN" ]; then
+		echo "$now" >"$RUN_DIR/last_wan"
+		echo 0 >"$RUN_DIR/fail"
+		say "连续 ${n} 次 IPv6 不通且 wan6 冷却中 → 重拨 wan（ifdown/ifup，冷却 ${WAN_REDIAL_COOLDOWN}s）"
+		ifdown wan >/dev/null 2>&1
+		sleep 2
+		ifup wan >/dev/null 2>&1
+		sleep 3
+		if ping6_ok; then
+			say "重拨 wan 后 IPv6 恢复"
+			return 0
+		fi
+		say "重拨 wan 后仍不通"
+		return 1
+	fi
+	say "连续 ${n} 次 IPv6 不通，冷却中跳过重连（wan6 冷却剩 $((WAN6_COOLDOWN - (now - last6)))s）"
+	return 1
+}
+
 repair() {
 	if ! lock; then
 		say "已有实例在运行，跳过"
@@ -139,13 +217,18 @@ repair() {
 	if [ -z "$GW" ]; then
 		if ra_query; then
 			GW="$RA_GW"
+			date +%s >"$RUN_DIR/rs_ts"
 			say "无默认路由，用 RA 网关 $GW（router lifetime ${RA_LIFE}s）"
 		else
 			GW=$(cat "$RUN_DIR/gw" 2>/dev/null)
 		fi
 	fi
+	if [ -z "$GW" ] && [ -n "$GW_FALLBACK" ]; then
+		GW="$GW_FALLBACK"
+		say "无 RA 也无记录，用 GW_FALLBACK=$GW"
+	fi
 	if [ -z "$GW" ]; then
-		say "!! 无法确定网关（无主路由、无 RA、无记录）"
+		say "!! 无法确定网关（无主路由、无 RA、无记录、无 GW_FALLBACK）"
 		return 1
 	fi
 	echo "$GW" >"$RUN_DIR/gw"
@@ -162,33 +245,44 @@ repair() {
 	fi
 
 	if ping6_ok; then
+		reset_fail
 		# 主路由已经不在、只剩备用路由在撑：发一次 RS，RA 回复同时会被
 		# odhcp6c 收到，让它把主路由重新建回来。
 		if [ -z "$PR" ]; then
 			say "IPv6 通，但主路由缺失（当前靠备用路由 via $GW 撑住）"
 			if ra_query; then
+				date +%s >"$RUN_DIR/rs_ts"
 				say "RS 收到 RA: gw=$RA_GW lifetime=${RA_LIFE}s（odhcp6c 也会收到并重建主路由）"
 				if [ "$RA_GW" != "$GW" ]; then
 					echo "$RA_GW" >"$RUN_DIR/gw"
 					install_backup "$RA_GW"
 				fi
 			fi
+		else
+			rs_heartbeat "$GW"
 		fi
 		return 0
 	fi
 
 	# ping 不通：网关可能变了，再发一次 RS 看 RA 有没有新的
-	if ra_query && [ "$RA_GW" != "$GW" ]; then
-		say "ping 不通，RA 给出新网关 $RA_GW（原 $GW），更新备用路由"
-		echo "$RA_GW" >"$RUN_DIR/gw"
-		install_backup "$RA_GW"
-		sleep 1
-		if ping6_ok; then
-			say "IPv6 连通恢复 ($PING_TARGET)"
-			return 0
+	if ra_query; then
+		date +%s >"$RUN_DIR/rs_ts"
+		if [ "$RA_GW" != "$GW" ]; then
+			say "ping 不通，RA 给出新网关 $RA_GW（原 $GW），更新备用路由"
+			echo "$RA_GW" >"$RUN_DIR/gw"
+			install_backup "$RA_GW"
+			sleep 1
+			if ping6_ok; then
+				reset_fail
+				say "IPv6 连通恢复 ($PING_TARGET)"
+				return 0
+			fi
 		fi
 	fi
 	say "!! IPv6 不通（备用路由 via $GW 已在位，网关可能失效或上行断了）"
+	if escalate; then
+		return 0
+	fi
 	return 1
 }
 
@@ -214,6 +308,11 @@ do_status() {
 	fi
 	echo "--- 上次网关 ---"
 	echo "  $(cat "$RUN_DIR/gw" 2>/dev/null || echo '（无）')"
+	echo "--- 状态文件 ---"
+	echo "  连续失败: $(cat "$RUN_DIR/fail" 2>/dev/null || echo 0) / $FAIL_THRESHOLD"
+	echo "  上次 wan6 重启: $(cat "$RUN_DIR/last_wan6" 2>/dev/null || echo '从未')"
+	echo "  上次重拨 wan:   $(cat "$RUN_DIR/last_wan" 2>/dev/null || echo '从未')"
+	echo "  上次 RS 心跳:   $(cat "$RUN_DIR/rs_ts" 2>/dev/null || echo '从未')"
 	if ping6_ok; then
 		echo "IPv6 连通: 通 ($PING_TARGET)"
 		return 0
@@ -252,7 +351,7 @@ do_watch() {
 	fi
 	echo $$ >"$WLOCK/pid"
 	trap 'rm -rf "$WLOCK" 2>/dev/null' EXIT INT TERM
-	say "守护启动：接口 $DEV，间隔 ${WATCH_INTERVAL}s，日志 $LOG"
+	say "守护启动：接口 $DEV，间隔 ${WATCH_INTERVAL}s，RS 心跳 ${RS_HEARTBEAT}s，日志 $LOG"
 	while :; do
 		sh "$SELF" --once >/dev/null 2>&1
 		rc=$?
