@@ -216,12 +216,30 @@ function _cell() {
 	if (type(st) != 'object') return null;
 	let cells = (type(st.cells) == 'array' && length(st.cells) > 0) ? st.cells : [];
 	/* 2026-11-16 真机实锤：EN-DC 下 cells[0] 可能是 NR 邻区（serving=false 的 n28 测量值），
-	   信号/频段必须取驻留小区（serving=true），找不到才退回 cells[0] */
-	let serving = null;
+	   且 info.c 查询顺序为 LTE 先、NR 后，只取第一个 serving===true 会在 NSA 下
+	   把 LTE 锚点当成主小区并丢掉 NR 辅载波。这里按制式分别提取 lte_serving / nr_serving。 */
+	let lte_serving = null, nr_serving = null, any_serving = null;
 	for (let i = 0; i < length(cells); i++) {
-		if (cells[i]?.serving === true) { serving = cells[i]; break; }
+		let x = cells[i];
+		if (x?.serving !== true) continue;
+		if (any_serving == null) any_serving = x;
+		if (!x?.arfcn) continue;
+		if (x?.rat == 'nr' && nr_serving == null) nr_serving = x;
+		else if (x?.rat == 'lte' && lte_serving == null) lte_serving = x;
 	}
-	return { raw: st, serving: (serving != null) ? serving : ((length(cells) > 0) ? cells[0] : null) };
+	let serving = (nr_serving != null) ? nr_serving
+	            : (lte_serving != null) ? lte_serving
+	            : (any_serving != null) ? any_serving
+	            : ((length(cells) > 0) ? cells[0] : null);
+	return { raw: st, serving: serving, lte_serving: lte_serving, nr_serving: nr_serving };
+}
+
+function _cell_band(x) {
+	if (x == null) return null;
+	if (x.band != null && x.band != '') return x.band;
+	let cand = x.band_candidates;
+	if (type(cand) == 'array' && length(cand) > 0) return join('/', cand);
+	return null;
 }
 
 /* 归一化的蜂窝信号视图：给 devinfo / devpop(信号卡) / topo_data / wan_get 共用。
@@ -235,13 +253,21 @@ function _cell_signal(c) {
 	if (c == null) return null;
 	let st = c.raw;
 	let s = c.serving ?? null;
+	let lte_s = c.lte_serving ?? null;
+	let nr_s = c.nr_serving ?? null;
 
 	let rat = s?.rat ?? null;
 	let rat_txt = null;
-	if (rat == 'nr') {
-		/* nr_registration.registered = SA 在网；没有 nr_registration 的注册态则按 NSA */
-		let nr = st.nr_registration ?? null;
-		rat_txt = (nr?.registered === true) ? '5G SA' : '5G NSA';
+	let band = _cell_band(s);
+	if (lte_s != null && nr_s != null) {
+		/* 与 udx.js networkType() 对齐：LTE+NR 服务小区同时有效即为 5G NSA（EN-DC） */
+		rat = 'nr';
+		rat_txt = '5G NSA';
+		let lb = _cell_band(lte_s), nb = _cell_band(nr_s);
+		if (lb != null && nb != null) band = lb + '+' + nb;
+		else band = nb ?? lb ?? band;
+	} else if (rat == 'nr') {
+		rat_txt = '5G SA';
 	} else if (rat == 'lte') {
 		rat_txt = '4G';
 	} else if (rat == 'wcdma') {
@@ -255,7 +281,7 @@ function _cell_signal(c) {
 	let opname = (brand == 'china_mobile') ? '中国移动'
 	          : (brand == 'china_unicom') ? '中国联通'
 	          : (brand == 'china_telecom') ? '中国电信'
-	          : (brand == 'cbn') ? '中国广电'
+	          : (brand == 'china_broadnet' || brand == 'cbn') ? '中国广电'
 	          : (st.operator?.name ?? '');
 
 	let active = (st.state == 'pdp_active' && st.pdp_state == 'active');
@@ -272,13 +298,13 @@ function _cell_signal(c) {
 		plmn: st.operator?.name ?? '',
 		rat: rat,
 		rat_txt: rat_txt,
-		band: s?.band ?? null,
+		band: band,
 		arfcn: s?.arfcn ?? null,
 		pci: s?.pci ?? null,
 		rsrp: s?.rsrp ?? null,
 		rsrq: s?.rsrq ?? null,
 		sinr: s?.sinr ?? null,
-		tac: s?.tac ?? st.registration?.tac ?? null,
+		tac: s?.tac ?? st.nr_registration?.tac ?? st.registration?.tac ?? null,
 		cell_id: s?.cell_id ?? null,
 		apn: st.data_session?.network_apn ?? null,
 		ip: st.data_session?.ipv4 ?? null,
@@ -954,7 +980,7 @@ function modeminfo_cellx() {
 					/* 11-22: 带上频段，前端「附近小区」卡/表格显示 n41 / n28 徽章，
 					   不用再从 ARFCN 心算。band 来自 cells[].band，服务小区是模组直报
 					   （band_source=modem），邻区多为 arfcn-inferred，两者都是真机数据。 */
-					band: x?.band ?? null,
+					band: _cell_band(x),
 					earfcn: x?.arfcn ?? null,
 					pci: x?.pci ?? null,
 					rsrp: x?.rsrp ?? null,
@@ -964,7 +990,7 @@ function modeminfo_cellx() {
 			}
 		}
 		/* 前端用 serving.arfcn 标「同频邻区」，serving.band 给卡片标题标注当前驻留频段 */
-		if (c.serving?.arfcn != null) serv = { arfcn: c.serving.arfcn, band: c.serving.band ?? null };
+		if (c.serving?.arfcn != null) serv = { arfcn: c.serving.arfcn, band: _cell_band(c.serving) };
 	}
 
 	http.write_json({
@@ -1128,15 +1154,24 @@ function modem_netcfg_set() {
 		/* mode 与 nr_capability 可以只改一个：另一个沿用模组当前值 */
 		if (mode != '' && mc[mode] == null) { http.write_json({ ok: false, error: '未知的网络模式' }); return; }
 		if (nr != '' && nc[nr] == null) { http.write_json({ ok: false, error: '未知的 SA/NSA 模式' }); return; }
+		/* 后端参数校验严格：network_mode 只收 {mode}，nr_capability 只收 {mode}，
+		   network_configure 才同时收 {mode, nr_capability}。 */
 		let args = {};
-		if (mode != '') args.mode = mode;
-		if (nr != '') args.nr_capability = nr;
-		let reply = ubus.call('udx.cellular', 'network_mode', args);
-		did = 'network_mode';
+		if (mode != '' && nr != '') {
+			did = 'network_configure';
+			args = { mode: mode, nr_capability: nr };
+		} else if (mode != '') {
+			did = 'network_mode';
+			args = { mode: mode };
+		} else {
+			did = 'nr_capability';
+			args = { mode: nr };
+		}
+		let reply = ubus.call('udx.cellular', did, args);
 		if (type(reply) != 'object' || reply.accepted != true) {
 			http.write_json({ ok: false, error: (type(reply) == 'object' && reply.error) ? reply.error : '模组拒绝修改网络模式', op: did }); return;
 		}
-		/* network_mode 是异步 operation，等一会儿看是否完成 */
+		/* network_mode/nr_capability/network_configure 是异步 operation，等一会儿看是否完成 */
 		let res = _op_wait(reply, 8);
 		http.write_json({ ok: res.ok, error: res.error, pending: !!res.pending, op: did });
 		return;
@@ -1150,9 +1185,13 @@ function modem_netcfg_set() {
 		if (pdp != '' && !match(pdp, /^(IP|IPV4|IPV6|IPV4V6)$/)) {
 			http.write_json({ ok: false, error: 'IP 类型不合法' }); return;
 		}
-		let args = {};
-		if (apn != '') args.apn = apn;
-		if (pdp != '') args.pdp_type = pdp;
+		if (pdp == 'IPV4') pdp = 'IP';
+		/* 后端 apn 操作严格要求同时传 apn、pdp_type 与 cid(1) */
+		let args = {
+			apn: (apn != '') ? apn : (st.profile?.apn ?? ''),
+			pdp_type: (pdp != '') ? pdp : (st.profile?.pdp_type ?? 'IPV4V6'),
+			cid: 1
+		};
 		let reply = ubus.call('udx.cellular', 'apn', args);
 		if (type(reply) != 'object' || reply.accepted != true) {
 			http.write_json({ ok: false, error: (type(reply) == 'object' && reply.error) ? reply.error : '模组拒绝修改 APN', op: 'apn' }); return;

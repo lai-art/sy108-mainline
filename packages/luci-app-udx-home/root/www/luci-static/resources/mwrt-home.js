@@ -1969,7 +1969,7 @@ const mnc=mncE?(mncE.value||'').toString().trim().padStart(2,'0'):'';
 const imsi=imsiE?(imsiE.value||'').toString().replace(/\s/g,''):'';
 const imsiPlmn=imsi.length>=5?imsi.substring(0,5):'';
 let src='',nm='';
-const detect=(s)=>{if(/移动|CM|Mobile|46000|46002|46004|46007|46008/i.test(s))return['/logo/chinamobile.png','中国移动'];if(/联通|CU|United|46001|46006|46009/i.test(s))return['/logo/chinaunicom.png','中国联通'];if(/电信|CHN-CT|Telecom|CT|46003|46005|46011/i.test(s))return['/logo/ctc.png','中国电信'];if(/广电|CBN|46015/i.test(s))return['/logo/cbn.png','中国广电'];return['',''];};
+const detect=(s)=>{if(/移动|CMCC|Mobile|46000|46002|46004|46007|46008|46013/i.test(s))return['/logo/chinamobile.png','中国移动'];if(/联通|CUCC|Unicom|United|46001|46006|46009/i.test(s))return['/logo/chinaunicom.png','中国联通'];if(/电信|CHN-CT|Telecom|CTCC|46003|46005|46011/i.test(s))return['/logo/ctc.png','中国电信'];if(/广电|Broadnet|CBN|46015|46060/i.test(s))return['/logo/cbn.png','中国广电'];return['',''];};
 if(imsiPlmn){const r0=detect(imsiPlmn);if(r0[0]){src=r0[0];nm=r0[1];}}
 if(!nm){const r1=detect(opV);if(r1[0]){src=r1[0];nm=r1[1];}}
 if(!nm&&mcc&&mnc){const r2=detect(mcc+mnc);if(r2[0]){src=r2[0];nm=r2[1];}}

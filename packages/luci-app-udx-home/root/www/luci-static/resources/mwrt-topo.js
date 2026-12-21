@@ -98,10 +98,10 @@ var CARR = {
 function carrierOf(cell) {
   if (!cell) return CARR.other;
   var p = String(cell.plmn || ''), n = String(cell.operator || '');
-  if (/移动|CMCC|MOBILE/i.test(n) || /^460(00|02|04|07|08)$/.test(p)) return CARR.cmcc;
+  if (/移动|CMCC|MOBILE/i.test(n) || /^460(00|02|04|07|08|13)$/.test(p)) return CARR.cmcc;
   if (/联通|UNICOM/i.test(n) || /^460(01|06|09)$/.test(p)) return CARR.cu;
   if (/电信|TELECOM|CHINANET/i.test(n) || /^460(03|05|11)$/.test(p)) return CARR.ct;
-  if (/广电|BROADCAST|CBN/i.test(n) || /^46015$/.test(p)) return CARR.cbn;
+  if (/广电|BROADNET|BROADCAST|CBN/i.test(n) || /^460(15|60)$/.test(p)) return CARR.cbn;
   return CARR.other;
 }
 

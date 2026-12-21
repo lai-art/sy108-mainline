@@ -618,11 +618,20 @@ function servingCell(status) {
      * 全标 false，看板就会整片显示「不可用」。只有确认已注册时才兜底，
      * 否则脱网时会把邻区当成服务小区，变成假信号。
      *
-     * 兜底 1：用 registration.cell_id 匹配。registration 给的是 "09CA3002"，
-     * 小区列表给的是 "C09CA3002"，后 8 位一致，按末 8 位比。 */
-    if (c.registration && c.registration.registered) {
-        var want = String(c.registration.cell_id || '').toUpperCase();
-        if (want) {
+     * 兜底 1：用 registration / nr_registration 的 cell_id 匹配。
+     * 纯 5G SA 下只有 nr_registration.registered 为 true；原逻辑只查
+     * registration.registered，会导致 SA 漏标 serving 时看板显示不可用。
+     * registration 给的是 "09CA3002"，小区列表给的是 "C09CA3002"，后 8 位一致。 */
+    var lteReg = (c.registration && c.registration.registered) ? c.registration : null;
+    var nrReg = (c.nr_registration && c.nr_registration.registered) ? c.nr_registration : null;
+    if (lteReg || nrReg) {
+        var wants = [];
+        if (nrReg && nrReg.cell_id)
+            wants.push(String(nrReg.cell_id).toUpperCase());
+        if (lteReg && lteReg.cell_id)
+            wants.push(String(lteReg.cell_id).toUpperCase());
+        for (var wi = 0; wi < wants.length; wi++) {
+            var want = wants[wi];
             var hit = cells.filter(function(x) {
                 var id = String(x.cell_id || '').toUpperCase();
                 if (!id)
