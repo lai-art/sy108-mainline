@@ -1,0 +1,5 @@
+#!/bin/sh
+# 首次安装/升级后启用 IPv6 默认路由保底守护（/usr/sbin/ipv6ra --watch）
+[ -x /etc/init.d/ipv6ra ] || exit 0
+[ -L /etc/rc.d/S99ipv6ra ] || /etc/init.d/ipv6ra enable
+exit 0
