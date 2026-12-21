@@ -1,0 +1,290 @@
+#!/bin/sh
+# ============================================================================
+# ipv6ra —— SY108 蜂窝 IPv6 默认路由保底
+#
+# 由来：U20 设备上有一个 ipv6ra 脚本，解决的是「蜂窝 RA 不续期 → 内核里的
+# 默认路由到期被删 → 有 v6 地址却没有 default 路由，v4 正常」。SY108 上
+# 默认路由由 odhcp6c / netifd 管理（proto static metric 512，本身不带
+# expires），所以这里**不改写主路由** —— 改写会和 netifd 每次收 RA 时的
+# 更新互相覆盖，路由在两种 proto 之间来回变。本脚本只做一件事：
+#
+#   在 $IFACE 上加一条低优先级、永不过期的备用默认路由：
+#       default via <gw> dev wwan0 metric 2048
+#
+#   主路由在时永远走主路由（metric 512 胜过 2048）；主路由被删的瞬间备用
+#   路由接管，IPv6 断网窗口为 0；主路由回来后自动让位。备用路由不再需要时
+#   用 --remove 删除。
+#
+# 网关按以下顺序确定：
+#   1. 当前主路由的 via
+#   2. 已有备用路由的 via（沿用上次）
+#   3. rdisc6 发 RS 取 RA 的源地址（同一个 RA 也会被 odhcp6c 收到，顺带帮它
+#      重建主路由；2026-12-21 真机实测 0.05s 就回 RA，from fe80::1）
+#   4. $RUN_DIR/gw 记录的上次网关
+#
+# 用法：
+#   ipv6ra             修复一次（同 --once）
+#   ipv6ra --once      同上
+#   ipv6ra --watch     常驻守护：间隔 WATCH_INTERVAL（默认 120s），ping 通就跳过
+#   ipv6ra --status    查看状态
+#   ipv6ra --remove    删除本脚本添加的备用路由
+# 配置：/etc/ipv6ra.conf（可选）
+# 退出码：0=正常/已修复 1=失败 2=跳过
+# ============================================================================
+
+SELF="$0"
+# shellcheck disable=SC1091
+[ -r /etc/ipv6ra.conf ] && . /etc/ipv6ra.conf
+
+IFACE=${IFACE:-wwan0}
+BACKUP_METRIC=${BACKUP_METRIC:-2048}
+PING_TARGET=${PING_TARGET:-2400:3200::1}
+WATCH_INTERVAL=${WATCH_INTERVAL:-120}
+RUN_DIR=${RUN_DIR:-/run/ipv6ra}
+LOG=${LOG:-/run/ipv6ra.log}
+RDISC6=${RDISC6:-/usr/bin/rdisc6}
+LOG_TAG=${LOG_TAG:-ipv6ra}
+
+DEV="$IFACE"
+mkdir -p "$RUN_DIR" 2>/dev/null
+
+say() {
+	line="$(date '+%m-%d %H:%M:%S') $LOG_TAG: $*"
+	echo "$line"
+	logger -t "$LOG_TAG" "$*" 2>/dev/null
+	[ -n "$LOG" ] || return 0
+	sz=$(wc -c <"$LOG" 2>/dev/null) || sz=0
+	[ "$sz" -gt 65536 ] 2>/dev/null && mv -f "$LOG" "$LOG.1" 2>/dev/null
+	printf '%s\n' "$line" >>"$LOG" 2>/dev/null
+}
+
+all_defaults() { ip -6 route show default dev "$DEV" 2>/dev/null; }
+primary_route() { all_defaults | grep -v "metric $BACKUP_METRIC" | head -n 1; }
+backup_routes() { all_defaults | grep "metric $BACKUP_METRIC"; }
+via_of() { echo "$1" | sed -n 's/.* via \([^ ]*\).*/\1/p'; }
+
+ping6_ok() { ping6 -c 1 -W 3 "$PING_TARGET" >/dev/null 2>&1; }
+
+dev_ready() {
+	ip link show dev "$DEV" >/dev/null 2>&1 || return 1
+	ip -6 addr show dev "$DEV" scope global 2>/dev/null | grep -q 'inet6' || return 1
+	return 0
+}
+
+RA_GW=""
+RA_LIFE=""
+ra_query() {
+	RA_GW=""
+	RA_LIFE=""
+	[ -x "$RDISC6" ] || return 1
+	out=$("$RDISC6" -1 -n -r 2 -w 3000 "$DEV" 2>/dev/null)
+	RA_GW=$(printf '%s\n' "$out" | sed -n 's/^ *from \(fe80:[0-9a-fA-F:]*\).*/\1/p' | head -n 1)
+	RA_LIFE=$(printf '%s\n' "$out" | sed -n 's/.*Router lifetime *: *\([0-9]\{1,\}\).*/\1/p' | head -n 1)
+	[ -n "$RA_GW" ] && [ -n "$RA_LIFE" ] && [ "$RA_LIFE" -gt 0 ] 2>/dev/null
+}
+
+lock() {
+	L="$RUN_DIR/lock"
+	if mkdir "$L" 2>/dev/null; then
+		echo $$ >"$L/pid"
+		return 0
+	fi
+	P=$(cat "$L/pid" 2>/dev/null)
+	if [ -n "$P" ] && [ -d "/proc/$P" ] && grep -q 'ipv6ra' "/proc/$P/cmdline" 2>/dev/null; then
+		return 1
+	fi
+	rm -rf "$L" 2>/dev/null
+	mkdir "$L" 2>/dev/null || return 1
+	echo $$ >"$L/pid"
+	return 0
+}
+unlock() { [ "$(cat "$RUN_DIR/lock/pid" 2>/dev/null)" = "$$" ] && rm -rf "$RUN_DIR/lock" 2>/dev/null; }
+
+install_backup() {
+	gw="$1"
+	# 清掉指向别的网关的旧备用路由，避免同 metric 留多条互斗
+	backup_routes | while IFS= read -r r; do
+		old=$(via_of "$r")
+		[ -n "$old" ] && [ "$old" != "$gw" ] &&
+			ip -6 route del default via "$old" dev "$DEV" metric "$BACKUP_METRIC" 2>/dev/null
+	done
+	out=$(ip -6 route replace default via "$gw" dev "$DEV" metric "$BACKUP_METRIC" 2>&1)
+	rc=$?
+	if [ "$rc" != 0 ]; then
+		say "!! 备用路由写入失败: ${out:-rc=$rc}"
+		return 1
+	fi
+	[ -n "$out" ] && say "ip: $out"
+	return 0
+}
+
+repair() {
+	if ! lock; then
+		say "已有实例在运行，跳过"
+		return 2
+	fi
+	trap 'unlock' EXIT INT TERM
+
+	if ! dev_ready; then
+		say "!! 接口 $DEV 未就绪（无链路或无全局 IPv6 地址）"
+		return 1
+	fi
+
+	PR=$(primary_route)
+	BR=$(backup_routes | head -n 1)
+	GW=""
+	[ -n "$PR" ] && GW=$(via_of "$PR")
+	if [ -z "$GW" ] && [ -n "$BR" ]; then GW=$(via_of "$BR"); fi
+
+	if [ -z "$GW" ]; then
+		if ra_query; then
+			GW="$RA_GW"
+			say "无默认路由，用 RA 网关 $GW（router lifetime ${RA_LIFE}s）"
+		else
+			GW=$(cat "$RUN_DIR/gw" 2>/dev/null)
+		fi
+	fi
+	if [ -z "$GW" ]; then
+		say "!! 无法确定网关（无主路由、无 RA、无记录）"
+		return 1
+	fi
+	echo "$GW" >"$RUN_DIR/gw"
+
+	if ! backup_routes | grep -q " via $GW "; then
+		say "写入/更新备用路由 via $GW dev $DEV metric $BACKUP_METRIC（永不过期）"
+		install_backup "$GW" || return 1
+		if backup_routes | grep -q " via $GW "; then
+			say "备用路由就位: $(backup_routes | head -n 1)"
+		else
+			say "!! 备用路由读回失败"
+			return 1
+		fi
+	fi
+
+	if ping6_ok; then
+		# 主路由已经不在、只剩备用路由在撑：发一次 RS，RA 回复同时会被
+		# odhcp6c 收到，让它把主路由重新建回来。
+		if [ -z "$PR" ]; then
+			say "IPv6 通，但主路由缺失（当前靠备用路由 via $GW 撑住）"
+			if ra_query; then
+				say "RS 收到 RA: gw=$RA_GW lifetime=${RA_LIFE}s（odhcp6c 也会收到并重建主路由）"
+				if [ "$RA_GW" != "$GW" ]; then
+					echo "$RA_GW" >"$RUN_DIR/gw"
+					install_backup "$RA_GW"
+				fi
+			fi
+		fi
+		return 0
+	fi
+
+	# ping 不通：网关可能变了，再发一次 RS 看 RA 有没有新的
+	if ra_query && [ "$RA_GW" != "$GW" ]; then
+		say "ping 不通，RA 给出新网关 $RA_GW（原 $GW），更新备用路由"
+		echo "$RA_GW" >"$RUN_DIR/gw"
+		install_backup "$RA_GW"
+		sleep 1
+		if ping6_ok; then
+			say "IPv6 连通恢复 ($PING_TARGET)"
+			return 0
+		fi
+	fi
+	say "!! IPv6 不通（备用路由 via $GW 已在位，网关可能失效或上行断了）"
+	return 1
+}
+
+do_status() {
+	echo "接口: $DEV"
+	echo "ip: $(ip -V 2>/dev/null | head -n 1)"
+	if [ -x "$RDISC6" ]; then
+		echo "rdisc6: $RDISC6（可用）"
+	else
+		echo "rdisc6: $RDISC6（缺失）"
+	fi
+	echo "--- 默认路由 ---"
+	if [ -n "$(all_defaults)" ]; then
+		all_defaults | sed 's/^/  /'
+	else
+		echo "  （无）"
+	fi
+	echo "--- 备用路由 (metric $BACKUP_METRIC) ---"
+	if [ -n "$(backup_routes)" ]; then
+		backup_routes | sed 's/^/  /'
+	else
+		echo "  （无）"
+	fi
+	echo "--- 上次网关 ---"
+	echo "  $(cat "$RUN_DIR/gw" 2>/dev/null || echo '（无）')"
+	if ping6_ok; then
+		echo "IPv6 连通: 通 ($PING_TARGET)"
+		return 0
+	fi
+	echo "IPv6 连通: 不通 ($PING_TARGET)"
+	return 1
+}
+
+do_remove() {
+	if [ -z "$(backup_routes)" ]; then
+		echo "没有本脚本添加的备用路由"
+		return 0
+	fi
+	backup_routes | while IFS= read -r r; do
+		old=$(via_of "$r")
+		if [ -n "$old" ] && ip -6 route del default via "$old" dev "$DEV" metric "$BACKUP_METRIC" 2>/dev/null; then
+			echo "已删除备用路由 via $old metric $BACKUP_METRIC"
+		else
+			echo "删除失败: $r"
+		fi
+	done
+	return 0
+}
+
+do_watch() {
+	WLOCK="$RUN_DIR/.watch.lock"
+	mkdir -p "$RUN_DIR" 2>/dev/null
+	if ! mkdir "$WLOCK" 2>/dev/null; then
+		OP=$(cat "$WLOCK/pid" 2>/dev/null)
+		if [ -n "$OP" ] && [ -d "/proc/$OP" ] && grep -q 'ipv6ra' "/proc/$OP/cmdline" 2>/dev/null; then
+			echo "守护已在运行 (pid $OP)"
+			return 0
+		fi
+		rm -rf "$WLOCK" 2>/dev/null
+		mkdir "$WLOCK" 2>/dev/null || return 0
+	fi
+	echo $$ >"$WLOCK/pid"
+	trap 'rm -rf "$WLOCK" 2>/dev/null' EXIT INT TERM
+	say "守护启动：接口 $DEV，间隔 ${WATCH_INTERVAL}s，日志 $LOG"
+	while :; do
+		sh "$SELF" --once >/dev/null 2>&1
+		rc=$?
+		if [ "$rc" = 1 ]; then
+			# 开机早于网络就绪等临时失败：30 秒后重试，别干等一整个周期
+			sleep 30
+		else
+			sleep "$WATCH_INTERVAL"
+		fi
+	done
+}
+
+usage() {
+	echo "用法: $0 [--once|--watch|--status|--remove]"
+	echo "  (无参数)  修复一次"
+	echo "  --watch   常驻守护，间隔 ${WATCH_INTERVAL}s"
+	echo "  --status  查看状态"
+	echo "  --remove  删除备用路由"
+}
+
+case "${1:-}" in
+	"" | --once) repair ;;
+	--watch) do_watch ;;
+	--status) do_status ;;
+	--remove) do_remove ;;
+	-h | --help)
+		usage
+		exit 0
+		;;
+	*)
+		usage
+		exit 1
+		;;
+esac
+exit $?
