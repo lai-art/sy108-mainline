@@ -252,8 +252,12 @@ J *bearer_default(const char *raw, J *profile)
 	if (!text_equal(state, "1") || !integer_text(kind, 1, 4, &type))
 		goto fail;
 	const char *types[] = {"IP", "IPV6", "IPV4V6", "ETHERNET"};
-	if (!text_equal(types[type - 1], str(profile, "pdp_type")) ||
-	    !apn_matches(str(profile, "apn"), apn))
+	const char *wanted_type = str(profile, "pdp_type");
+	const char *actual_type = types[type - 1];
+	bool type_ok = text_equal(actual_type, wanted_type) ||
+		       (text_equal(wanted_type, "IPV4V6") &&
+			(text_equal(actual_type, "IP") || text_equal(actual_type, "IPV6")));
+	if (!type_ok || !apn_matches(str(profile, "apn"), apn))
 		goto fail;
 	out = json_object_new_object();
 	integer(out, "cid", 1);

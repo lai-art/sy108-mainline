@@ -541,25 +541,28 @@ static int initialize(struct controller *c)
 	if (c->initialized)
 		return 0;
 	const char *commands[] = {"ATE0Q0V1",	 "AT+CMEE=1",	  "AT+CEREG=2",
-				  "AT+C5GREG=2", "AT+CGEREP=1,0", "AT+CGPIAF=1"};
+				  "AT+C5GREG=2", "AT+CGEREP=1,0", "AT+CGPIAF=1",
+				  "AT+COPS=3,2"};
 	bool nr_events = true;
-	for (size_t i = 0; i < 6; i++)
+	char nr_error[512] = "";
+	for (size_t i = 0; i < 7; i++)
 		if (command(c, commands[i], 15) < 0) {
-			if (i != 3 ||
+			if ((i != 3 && i != 6) ||
 			    (cell_error_kind != CELL_MODEM && cell_error_kind != CELL_INVALID))
 				return -1;
-			/* 只有 NR 上报开关失败被容忍：它不参与注册，失败也不该
-			 * 拖住数据连接。但必须记住没打开，交给 refresh 重试。 */
-			nr_events = false;
+			/* AT+C5GREG=2 失败容忍并低频重试；AT+COPS=3,2 仅用于统一返回
+			 * 数字 PLMN 以便准确识别运营商，失败不阻塞初始化。 */
+			if (i == 3) {
+				nr_events = false;
+				snprintf(nr_error, sizeof(nr_error), "%s", cell_error);
+			}
+			cell_error[0] = 0;
+			cell_error_kind = CELL_INVALID;
 		}
 	if (!nr_events) {
 		c->nr_events_pending = true;
 		c->nr_events_last = mono();
-		string(c->status, "nr_events_error", cell_error);
-		/* 这条失败已经被容忍并转入重试，不能再留在 cell_error 里：调用方
-		 * 拿到 NULL 以外的返回就会把它当成「本次操作失败的原因」发布出去。 */
-		cell_error[0] = 0;
-		cell_error_kind = CELL_INVALID;
+		string(c->status, "nr_events_error", nr_error);
 	} else {
 		c->nr_events_pending = false;
 		string(c->status, "nr_events_error", NULL);
@@ -687,7 +690,7 @@ static J *read_registration(struct controller *c)
 	free(raw);
 	if (!lte)
 		return NULL;
-	raw = controller_at(c, "AT+C5GREG?", 50);
+	raw = controller_at(c, "AT+C5GREG?", 15);
 	J *nr = raw ? registration(raw, "+C5GREG:") : NULL;
 	free(raw);
 	if (!nr) {
@@ -982,13 +985,28 @@ int controller_refresh(struct controller *c)
 		free(raw);
 		if (active < 0)
 			return -1;
-		if (!text_equal(str(get(c->status, "sim"), "state"), "READY") || !registered_now ||
-		    !active || attached != 1) {
+		bool sim_ready = text_equal(str(get(c->status, "sim"), "state"), "READY");
+		if (!sim_ready || !active) {
+			c->disconnect_strikes = 0;
 			J *r = controller_disconnect(c, false);
 			if (!r)
 				return -1;
 			json_object_put(r);
+		} else if (!registered_now || attached != 1) {
+			/* 5G SA/NSA 切换或小区重选瞬间可能短暂出现未注册/未附着，
+			 * 而 PDP 承载仍 active。连续两次刷新确认失联再拆承载，避免误断流。 */
+			if (++c->disconnect_strikes >= 2) {
+				c->disconnect_strikes = 0;
+				J *r = controller_disconnect(c, false);
+				if (!r)
+					return -1;
+				json_object_put(r);
+			}
+		} else {
+			c->disconnect_strikes = 0;
 		}
+	} else {
+		c->disconnect_strikes = 0;
 	}
 	return controller_publish(c);
 }
@@ -1093,13 +1111,15 @@ J *controller_execute(struct controller *c, const char *name, J *args)
 			if (initialize(c) < 0 || controller_radio_on(c) < 0)
 				return NULL;
 		} else {
+			/* 与 radio_begin() 对齐：先 SFUN=5 让模组自行拆 PDP，再 disconnect，
+			 * 规避弱信号下 AT+CGACT=0,1 超时导致 AT 通道 poisoned。 */
+			int state = radio_state(c);
+			if (state < 0 || (state == 1 && command(c, "AT+SFUN=5", 50) < 0))
+				return NULL;
 			J *r = controller_disconnect(c, false);
 			if (!r)
 				return NULL;
 			json_object_put(r);
-			int state = radio_state(c);
-			if (state < 0 || (state == 1 && command(c, "AT+SFUN=5", 50) < 0))
-				return NULL;
 		}
 		int cfun;
 		if (query_int(c, "AT+CFUN?", 50, "+CFUN:", INT_MAX, &cfun) < 0)

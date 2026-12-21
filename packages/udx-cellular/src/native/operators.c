@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #ifndef CELL_PROVIDERS
 #define CELL_PROVIDERS "/usr/share/udx-cellular/providers.json"
 #endif
@@ -18,17 +19,33 @@ static bool plmn_valid(const char *s)
 	return true;
 }
 
-/* PLMN aliases from the pinned AOSP Internet profiles in providers.json. */
+/* PLMN aliases from the pinned AOSP Internet profiles in providers.json,
+ * plus common text-name fallbacks when AT+COPS=3,2 is unsupported or delayed. */
 const char *operator_brand(const char *plmn)
 {
+	if (!plmn || !*plmn)
+		return NULL;
 	static const char *const aliases[][2] = {
 	    {"46000", "china_mobile"},	{"46002", "china_mobile"},   {"46004", "china_mobile"},
 	    {"46007", "china_mobile"},	{"46008", "china_mobile"},   {"46013", "china_mobile"},
-	    {"46001", "china_unicom"},	{"46009", "china_unicom"},   {"46003", "china_telecom"},
-	    {"46011", "china_telecom"}, {"46015", "china_broadnet"}, {"46060", "china_broadnet"}};
+	    {"46001", "china_unicom"},	{"46006", "china_unicom"},   {"46009", "china_unicom"},
+	    {"46003", "china_telecom"}, {"46005", "china_telecom"},  {"46011", "china_telecom"},
+	    {"46015", "china_broadnet"}, {"46060", "china_broadnet"}};
 	for (size_t i = 0; i < sizeof(aliases) / sizeof(*aliases); i++)
 		if (text_equal(plmn, aliases[i][0]))
 			return aliases[i][1];
+	static const char *const text_aliases[][2] = {
+	    {"CHINA MOBILE", "china_mobile"},  {"CMCC", "china_mobile"},
+	    {"CHN-UNICOM", "china_unicom"},    {"CHINA UNICOM", "china_unicom"},
+	    {"UNICOM", "china_unicom"},	       {"CUCC", "china_unicom"},
+	    {"CHN-CT", "china_telecom"},       {"CHINA TELECOM", "china_telecom"},
+	    {"CTNET", "china_telecom"},	       {"CHINANET", "china_telecom"},
+	    {"CTCC", "china_telecom"},	       {"CHINA BROADNET", "china_broadnet"},
+	    {"CHN-CBN", "china_broadnet"},     {"BROADNET", "china_broadnet"},
+	    {"CBN", "china_broadnet"}};
+	for (size_t i = 0; i < sizeof(text_aliases) / sizeof(*text_aliases); i++)
+		if (!strcasecmp(plmn, text_aliases[i][0]))
+			return text_aliases[i][1];
 	return NULL;
 }
 

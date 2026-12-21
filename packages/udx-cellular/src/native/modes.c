@@ -358,24 +358,26 @@ J *mode_execute(struct controller *c, const char *operation, J *args)
 	J *after = NULL, *result = NULL;
 	if (transition(c, operation, "switching", target, NULL) < 0)
 		goto fail;
+	if (nr && rf) {
+		/* 与 radio_begin() 对齐：先 SFUN=5 进飞行模式再 disconnect，
+		 * 规避弱信号下 AT+CGACT=0,1 超时导致 AT 通道进入 uncertain。 */
+		if (command(c, "AT+SFUN=5", 50) < 0)
+			goto fail;
+		int actual = radio(c);
+		if (actual < 0)
+			goto fail;
+		if (actual) {
+			errorf(CELL_MODEM,
+			       "Radio did not go offline before NR capability change");
+			goto fail;
+		}
+	}
 	J *disconnected = controller_disconnect(c, false);
 	if (!disconnected)
 		goto fail;
 	json_object_put(disconnected);
 	char wire[80];
 	if (nr) {
-		if (rf) {
-			if (command(c, "AT+SFUN=5", 50) < 0)
-				goto fail;
-			int actual = radio(c);
-			if (actual < 0)
-				goto fail;
-			if (actual) {
-				errorf(CELL_MODEM,
-				       "Radio did not go offline before NR capability change");
-				goto fail;
-			}
-		}
 		int index = mode_index(str(args, "mode"));
 		snprintf(wire, sizeof(wire), "AT+SPCAPABILITY=51,1,%d", writes[index]);
 		if (command(c, wire, 10) < 0)

@@ -9,10 +9,16 @@
 # /etc/config/udx-cellular 是 conffile，升级会保留旧配置、拿不到新默认值，
 # 于是迁移一旦排在那两个 exit 之后，就永远轮不到它执行——本次修复
 # 对最需要它的存量设备完全无效，只有全新烧写才生效。
+changed=0
 if [ -z "$(uci -q get udx-cellular.modem.network_mode)" ]; then
 	uci set udx-cellular.modem.network_mode=nr_lte
-	uci commit udx-cellular
+	changed=1
 fi
+if [ -z "$(uci -q get udx-cellular.modem.nr_capability)" ]; then
+	uci set udx-cellular.modem.nr_capability=sa_nsa
+	changed=1
+fi
+[ "$changed" = 1 ] && uci commit udx-cellular
 # Configure the cellular WAN and migrate its retired device name.
 kind=$(uci -q get network.wan)
 if [ -z "$kind" ]; then

@@ -103,7 +103,6 @@ static J *dispatch(struct control *control, J *request)
 		boolean(value, "accepted", true);
 		boolean(value, "cached", true);
 		boolean(value, "service_stopped", atomic_load(&control->done));
-		boolean(value, "available", true);
 		double age = mono() - json_object_get_double(get(value, "uptime"));
 		real(value, "snapshot_age_seconds", age < 0 ? 0 : age);
 		boolean(value, "stale", age > 35);
@@ -302,13 +301,27 @@ static void *worker(void *opaque)
 		}
 		if (radio_enabled(c) && !c->radio_restore_pending && c->want_data && !c->data &&
 		    !c->transport.poisoned && mono() >= next_connect) {
-			J *result = controller_connect(c, 10);
-			if (!result) {
-				failed(c, NULL);
-				controller_set_data(c, NULL);
+			/* 后台自动重连不阻塞等待 10 秒注册（注册态由 controller_refresh 每 10s
+			 * 轮询更新），避免弱信号/无卡期间长期霸占单 AT 通道影响用户操作与短信。 */
+			bool sim_ready =
+			    text_equal(str(get(c->status, "sim"), "state"), "READY");
+			bool cfun_on = json_object_get_int(get(c->status, "cfun")) == 1;
+			bool reg_ok =
+			    json_object_get_boolean(
+				get(get(c->status, "registration"), "registered")) ||
+			    json_object_get_boolean(
+				get(get(c->status, "nr_registration"), "registered"));
+			bool att_ok = json_object_get_int(get(c->status, "attached")) == 1;
+			if (!c->initialized || !get(c->status, "sim") ||
+			    (sim_ready && cfun_on && reg_ok && att_ok)) {
+				J *result = controller_connect(c, 0);
+				if (!result) {
+					failed(c, NULL);
+					controller_set_data(c, NULL);
+				}
+				json_object_put(result);
+				next_connect = mono() + 15;
 			}
-			json_object_put(result);
-			next_connect = mono() + 15;
 		}
 		if (!c->transport.poisoned &&
 		    (transport_drain(&c->transport) < 0 || sms_process_events(c) < 0))

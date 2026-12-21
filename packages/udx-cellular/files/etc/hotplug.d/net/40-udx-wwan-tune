@@ -21,9 +21,10 @@ udx_wwan_tune() {
 	[ "$iface" = "wwan0" ] || return 0
 
 	# Keep the modem's own queue from being the bottleneck while still
-	# bounding the standing queue. 32 frames is enough for a 2-8 Mbit/s
-	# uplink; larger queues only add latency under load.
-	qlen=32
+	# bounding the standing queue. 128 frames (~192 KB) avoids capping
+	# 5G uplink throughput at typical 30-50 ms RTT while staying far below
+	# the kernel default of 1000 frames (~1.5 MB).
+	qlen=128
 	if [ -w "/sys/class/net/$iface/tx_queue_len" ]; then
 		echo "$qlen" > "/sys/class/net/$iface/tx_queue_len" 2>/dev/null || :
 	fi
