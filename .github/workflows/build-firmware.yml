@@ -153,6 +153,20 @@ jobs:
         run: |
           docker build -t sy108-build:25.12.6 containers/
 
+      # Cache ONLY the cross toolchain separately, and save it even when the
+      # kernel build fails. Without this, every failed kernel iteration lost
+      # the toolchain cache (actions/cache skips saving on failure) and the
+      # next run spent ~25 minutes rebuilding gcc/binutils/musl again.
+      - name: Restore toolchain cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            out/openwrt-build/staging_dir/toolchain-*
+            out/openwrt-build/build_dir/toolchain-*
+          key: toolchain-sy108-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            toolchain-sy108-v1-
+
       - name: Drop cached kernel when target patches change
         run: |
           KD=$(ls -d out/openwrt-build/build_dir/target-*/linux-sprd_udx710 2>/dev/null || true)
@@ -216,6 +230,15 @@ jobs:
         run: |
           set -o pipefail
           python3 tools/build/firmware.py ${{ matrix.profile }} --jobs 4 2>&1 | tee build-${{ matrix.profile }}.log
+
+      - name: Save toolchain cache (even on build failure)
+        if: always()
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            out/openwrt-build/staging_dir/toolchain-*
+            out/openwrt-build/build_dir/toolchain-*
+          key: toolchain-sy108-v1-${{ github.run_id }}-${{ github.run_attempt }}
 
       # The dual-role image is only useful if the host kernel actually got
       # built, carries the Wi-Fi stack and fits the boot volume; all three have

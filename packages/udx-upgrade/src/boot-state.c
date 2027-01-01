@@ -389,6 +389,15 @@ static int usb_profile_supported(const char *applied)
 static int boot_management_ready(void)
 {
 	char value[512];
+	/* Host-kernel boots have no DWC3 UDC: management is SSH/Web over the LAN
+	 * (usbmgmt/Wi-Fi/USB adapter), not the USB NCM gadget. */
+	if (access("/sys/class/udc/29100000.usb", F_OK)) {
+		if (management_listener(22) ||
+		    (management_listener(80) && management_listener(443)) ||
+		    management_network_ready())
+			return -1;
+		return 0;
+	}
 	/* Logical gadget readiness is independent of a connected host or SIM.
 	 * All run files are from this boot; require the live UDC binding too. */
 	if (text("/sys/kernel/config/usb_gadget/udx-usb/UDC", value, sizeof(value)) ||

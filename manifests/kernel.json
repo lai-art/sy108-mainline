@@ -3,9 +3,9 @@
   "upstream": "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git",
   "upstream_tag": "v7.4",
   "upstream_commit": "bff023e2cc93e997327b43f4526eafbdf1b62eb8",
-  "commit": "faf64d9a12be9f25d67e6ccf2060913e67d7be07",
-  "archive": "linux-7.4.0-sy108-faf64d9a12be.tar.gz",
+  "commit": "07a8c669541367bd476497631a9b1a9699ae47d8",
+  "archive": "linux-7.4.0-sy108-07a8c6695413.tar.gz",
   "version": "7.4.0",
-  "sha256": "d343f51be10b18864edf1acbc0a6dd645f40de58442d11fca228a360c280b3ee",
-  "tree_sha256": "3a83a58f39a76421db9575246f0e3d6a13bde18aa0a079d943e5a689f54e7195"
+  "sha256": "75fc585d1e2eec35cc6f7c57a4b4d18890c3098e8fa16e33ade1173321150d96",
+  "tree_sha256": "28f73aac49d0d166127f010ae4923f7919cd375c6385a443d6c9ba334ba005aa"
 }
