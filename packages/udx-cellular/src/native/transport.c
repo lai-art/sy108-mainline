@@ -250,7 +250,7 @@ static void wait_io(struct transport *t, unsigned ms)
 
 int transport_drain(struct transport *t)
 {
-	char *line = malloc(65537);
+	char *line = t->line;
 	if (!line)
 		return errorf(CELL_SYSTEM, "AT buffer allocation failed");
 	double end = mono() + 1;
@@ -272,7 +272,6 @@ int transport_drain(struct transport *t)
 		}
 		wait_io(t, 20);
 	}
-	free(line);
 	return result;
 }
 
@@ -358,7 +357,7 @@ static int handshake(struct transport *t)
 {
 	const char *wire = "ATE0Q0V1\r";
 	snprintf(t->command, sizeof(t->command), "ATE0Q0V1");
-	char *line = malloc(65537);
+	char *line = t->line;
 	if (!line)
 		return errorf(CELL_SYSTEM, "AT handshake buffer allocation");
 	int result = -1;
@@ -392,7 +391,6 @@ static int handshake(struct transport *t)
 fail:
 	transport_poison(t, cell_error);
 done:
-	free(line);
 	return result;
 }
 
@@ -412,11 +410,7 @@ int transport_reopen(struct transport *t)
 	atomic_store(&t->poisoned, false);
 	memset(&t->channel, 0, sizeof(t->channel));
 	if (t->sms_input_pending) {
-		char *line = malloc(65537);
-		if (!line)
-			return errorf(CELL_SYSTEM, "SMS cancellation buffer allocation");
-		int ret = send_request(t, "\033", 1, mono() + 1, line);
-		free(line);
+		int ret = send_request(t, "\033", 1, mono() + 1, t->line);
 		if (ret)
 			return transport_poison(t, cell_error);
 		delay_ms(100);
@@ -431,6 +425,9 @@ int transport_init(struct transport *t)
 {
 	memset(t, 0, sizeof(*t));
 	t->fd = t->urc_fd = t->lock_fd = -1;
+	t->line = malloc(65537);
+	if (!t->line)
+		return errorf(CELL_SYSTEM, "AT line buffer allocation failed");
 	t->last_log = -60;
 	atomic_init(&t->poisoned, false);
 	atomic_init(&t->stopping, false);
@@ -495,9 +492,8 @@ static char *command_exchange(struct transport *t, const char *command, double s
 		 !strncmp(command, "AT+CGPCO=", 9) ? "AT+CGPCO=<redacted>" : command);
 	if (mark(t, "inflight"))
 		return NULL;
-	char *line = malloc(65537), *response = calloc(65537, 1);
+	char *line = t->line, *response = calloc(65537, 1);
 	if (!line || !response) {
-		free(line);
 		free(response);
 		errorf(CELL_SYSTEM, "AT response allocation failed");
 		return NULL;
@@ -627,7 +623,6 @@ static char *command_exchange(struct transport *t, const char *command, double s
 				goto bad;
 			}
 			t->wait_mode = false;
-			free(line);
 			return response;
 		}
 		wait_io(t, 20);
@@ -640,7 +635,6 @@ static char *command_exchange(struct transport *t, const char *command, double s
 bad:
 	t->wait_mode = false;
 	json_object_array_del_idx(t->mode_events, 0, json_object_array_length(t->mode_events));
-	free(line);
 	if (failed_response)
 		*failed_response = response;
 	else
@@ -677,4 +671,6 @@ void transport_close(struct transport *t)
 	json_object_put(t->sms_events);
 	json_object_put(t->mode_events);
 	t->sms_events = t->mode_events = NULL;
+	free(t->line);
+	t->line = NULL;
 }

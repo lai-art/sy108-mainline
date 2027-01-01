@@ -2092,7 +2092,9 @@ window._chart=new TrafficChart('traffic-canvas');
 initWind();
 loadScrStatus();
 wlbRefreshBadge();   /* 无线网桥: 首屏拉一次状态, 点亮按钮/广域网徽章 */
-setInterval(()=>{if(!document.hidden){ui.gw();ui.dev();}},2000);
+setInterval(()=>{if(!document.hidden)ui.dev();},2000);
+/* 连接状态区只有 4 个字段、变化很慢，从 2 秒降到 10 秒，省掉一半 2 秒轮询的请求 */
+setInterval(()=>{if(!document.hidden)ui.gw();},10000);
 /* 蜂窝信息单独放慢到 4 秒,且页面切走时不轮询:每次 info 都要抢 ttyUSB1,
    打太勤反而读不到东西(就是"有信号却显示未连接"的来源),回到页面立刻补一次 */
 setInterval(()=>{if(!document.hidden)ui.modem();},4000);
@@ -3114,7 +3116,9 @@ function startPreview(){
  if(sc){sc.onclick=(m&&pi)?scrmOpen:shot;if(m&&pi){sc.setAttribute('role','button');sc.tabIndex=0;sc.onkeydown=function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();scrmOpen();}};}}
  if(m){var rg=$('scr-range'),rv=$('scr-range-val');if(rg&&rv&&window.MutationObserver){var fillSync=function(){rg.style.setProperty('--pct',(rg.value||0)+'%');};new MutationObserver(fillSync).observe(rv,{childList:true,characterData:true,subtree:true});fillSync();}
   var xb=$('scrm-x');if(xb)xb.onclick=scrmClose;m.addEventListener('click',function(e){if(e.target===m)scrmClose();});document.addEventListener('keydown',function(e){if(e.key==='Escape'&&m.classList.contains('open'))scrmClose();});}
- shot();setInterval(shot,3000);
+ /* 后台标签页/放大预览打开时不拉 framebuffer 截图: 放大窗自己每 1.5s pull, 这里再
+    每 3s shot 会重复读屏; 页面隐藏时更应该停掉, 省一倍的 /display/screenshot 请求。 */
+ shot();setInterval(function(){if(!document.hidden&&!(m&&m.classList.contains('open')))shot();},3000);
 }
 // 自定义整机图:右上角小图标 → 选图上传替换(仅当前机型),或恢复默认。
 // 上传走 LuCI 鉴权 action(devimg_upload/<机型>),写 custom_<机型>.png。

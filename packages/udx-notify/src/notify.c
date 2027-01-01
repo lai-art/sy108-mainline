@@ -56,7 +56,9 @@ struct client {
 	size_t inlen;
 	uint8_t outbuf[MAX_PAYLOAD];
 	size_t outlen, outoff;
-	uint8_t frag[MAX_PAYLOAD];
+	/* +1: ws_input writes a NUL terminator at frag[fraglen], and fraglen may
+	 * legally equal MAX_PAYLOAD. */
+	uint8_t frag[MAX_PAYLOAD + 1];
 	size_t fraglen;
 };
 
@@ -82,6 +84,7 @@ static void sha1(const uint8_t *data, size_t len, uint8_t out[20])
 {
 	uint32_t h[5] = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0};
 	/* PKCS 填充：0x80 + 零填充 + 8 字节长度，总长对齐 64 字节块 */
+	memset(out, 0, 20);
 	size_t total = ((len + 1 + 8 + 63) / 64) * 64;
 	uint8_t *msg = calloc(total, 1);
 	if (!msg)

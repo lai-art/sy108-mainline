@@ -35,6 +35,9 @@ struct transport {
 	bool wait_mode;
 	J *mode_events;
 	double last_log;
+	/* 65 KiB scratch line buffer, allocated once. Only the cellular worker
+	 * thread calls the transport, so it can be shared by every exchange. */
+	char *line;
 };
 
 struct controller {

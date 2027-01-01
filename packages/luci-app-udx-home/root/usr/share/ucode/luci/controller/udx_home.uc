@@ -84,7 +84,7 @@ const THERMAL_NAMES = {
 
 /* 「这条固件有没有无线能力」——注意不是「现在有没有无线网卡」：
    HOST 线（wifi-host 分支）用户明确要求温度浮层里的 WiFi 行一直在，即使没插网卡。
-   判断依据不能看驱动 .ko：HOST 的 MT7921U 是**编进内核**的（config-7.3 里
+   判断依据不能看驱动 .ko：HOST 的 MT7921U 是**编进内核**的（config-7.4 里
    CONFIG_MT7921U=y），rootfs 里根本没有 mt7921u.ko —— 按 .ko 判断会永远 false
    （2026-11-19 用户追问「是不是识别到网卡还是要 wifi」时才发现写错了）。
    改用 HOST 线独有的用户态组件做标记（两条线的 config 差异就只有这三个包）：
@@ -669,7 +669,12 @@ function devinfo() {
 	let usage = _cpu_usage();
 	let cores = _cpu_cores();
 
-	let wan = _find_iface('wan');
+	/* 首页每 2 秒拉一次 devinfo：只做一次 network.interface dump，WAN 与
+	   LAN 共用同一份快照（原来 _find_iface 与 lan 循环各 dump 一次）。 */
+	let ifaces = _iface_list();
+	let wan = null;
+	for (let x in ifaces)
+		if (x?.interface == 'wan') { wan = x; break; }
 	let wan_up = (wan?.up === true);
 	let wan_dev = wan?.l3_device ?? wan?.device ?? 'wwan0';
 	let wan_ip = wan ? _first_ipv4(wan) : '';
@@ -684,7 +689,7 @@ function devinfo() {
 
 	/* LAN = 管理口那一侧：优先按 device 名 br-usb 找，找不到再退回 lan 接口 */
 	let lan_ip = '';
-	for (let ifc in _iface_list()) {
+	for (let ifc in ifaces) {
 		let dev = ifc?.l3_device ?? ifc?.device ?? '';
 		if (dev == 'br-usb' || ifc?.interface == 'lan') {
 			lan_ip = _first_ipv4(ifc);
@@ -717,23 +722,26 @@ function devinfo() {
 	let kvm = match(_rd('/proc/version'), /Linux version (\S+)/);
 
 	/* 诊断快照：设备不在开发机网络里，出问题时靠这个文件定位，
-	   比让用户开 F12 看接口响应省事。每次 devinfo 调用覆盖一次。 */
+	   比让用户开 F12 看接口响应省事。devinfo 每 2 秒被调一次，快照本身
+	   只是排障用，10 秒一写足够——原来每轮都 sprintf + 写 tmpfs。 */
 	try {
-		writefile('/tmp/udx-home-debug.json', sprintf('%J', {
-			ts: time(),
-			mem: { total: mem_total, avail: mem_avail, swap_total: swap_total, swap_free: swap_free,
-			       remain_pct: mem_remain_pct },
-			temp: { max: tmp.max, zones: tmp.seen },
-			cpu: { cores: cores, usage_total: usage.total, per_core: length(usage.cores), sample: usage.cores },
-			load1: load1,
-			wan: { up: wan_up, dev: wan_dev, proto: wan_proto, ip: wan_ip, gw: wan_gw,
-			       dns: dns, uptime: wan_uptime, route_cnt: length(wan?.route ?? []) },
-			lan_ip: lan_ip,
-			ifaces: map(_iface_list(), x => x?.interface),
-			traffic: { rx: rx, tx: tx },
-			cell: cell,
-			rel: { fw: fwv, kvm: kvm ? kvm[1] : null }
-		}, '\n'));
+		let prev = stat('/tmp/udx-home-debug.json');
+		if (prev == null || time() - _int(prev.mtime, 0) >= 10)
+			writefile('/tmp/udx-home-debug.json', sprintf('%J', {
+				ts: time(),
+				mem: { total: mem_total, avail: mem_avail, swap_total: swap_total, swap_free: swap_free,
+				       remain_pct: mem_remain_pct },
+				temp: { max: tmp.max, zones: tmp.seen },
+				cpu: { cores: cores, usage_total: usage.total, per_core: length(usage.cores), sample: usage.cores },
+				load1: load1,
+				wan: { up: wan_up, dev: wan_dev, proto: wan_proto, ip: wan_ip, gw: wan_gw,
+				       dns: dns, uptime: wan_uptime, route_cnt: length(wan?.route ?? []) },
+				lan_ip: lan_ip,
+				ifaces: map(ifaces, x => x?.interface),
+				traffic: { rx: rx, tx: tx },
+				cell: cell,
+				rel: { fw: fwv, kvm: kvm ? kvm[1] : null }
+			}, '\n'));
 	} catch (e) { }
 
 	http.prepare_content('application/json; charset=UTF-8');
