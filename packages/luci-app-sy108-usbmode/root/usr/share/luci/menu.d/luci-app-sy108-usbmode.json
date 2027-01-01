@@ -1,0 +1,15 @@
+{
+  "admin/system/usb-mode": {
+    "title": "USB 模式",
+    "order": 75,
+    "action": {
+      "type": "view",
+      "path": "sy108/usb-mode"
+    },
+    "depends": {
+      "acl": [
+        "sy108-usbmode"
+      ]
+    }
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "sy108-usbmode": {
+    "description": "SY108 manual USB role switching",
+    "read": {
+      "file": {
+        "/usr/libexec/sy108-usbmode status": [
+          "exec"
+        ]
+      },
+      "ubus": {
+        "file": [
+          "exec"
+        ]
+      }
+    },
+    "write": {
+      "file": {
+        "/usr/libexec/sy108-usbmode switch host": [
+          "exec"
+        ],
+        "/usr/libexec/sy108-usbmode switch device": [
+          "exec"
+        ],
+        "/usr/libexec/sy108-usbmode auto on": [
+          "exec"
+        ],
+        "/usr/libexec/sy108-usbmode auto off": [
+          "exec"
+        ]
+      },
+      "ubus": {
+        "file": [
+          "exec"
+        ]
+      }
+    }
+  }
+}
