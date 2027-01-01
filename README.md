@@ -1,6 +1,6 @@
 # sy108-mainline
 
-面向 Soyealink SY108 5G通信壳（紫光展锐 UDX710 SoC）的 OpenWrt 平台集成与用户态服务仓库，提供主系统、独立 RAM Recovery、原生 CP/NV 基带服务、蜂窝网络接入及 AT/短信管理支持。
+面向 Soyealink SY108 5G通信壳（紫光展锐 UDX710 SoC）的 OpenWrt 平台集成与用户态服务仓库，提供主系统、独立 RAM Recovery、原生 CP/NV 基带服务、蜂窝网络接入、AT/短信管理、APK 软件包管理及 IPv6 默认路由保底。当前基线为 OpenWrt **v25.12.7** 与 Linux **v7.4**，Main 固件内置双内核 USB 角色切换与 LuCI 软件页面。
 
 项目由三个仓库组成：
 - `sy108-mainline`：用户态服务、OpenWrt target/feed 集成与构建脚本
@@ -36,9 +36,9 @@ U-Boot 与 SPL 在 `sy108-uboot-spl` 仓库中独立构建，详见 [构建维�
 
 ## 功能概述
 
-- **Web 管理（LuCI）**：SY108 菜单提供设备状态监控、蜂窝网络管理（运营商扫描与选网、NR/LTE 频段/频点/小区锁定、APN 模板、IMS/VoLTE）、短信收发、硬件监测、CPU 调频与 DDR 频率监测、AT 命令终端与 IMEI 管理；系统维护页面提供主系统/Recovery 启动目标切换。
-- **蜂窝数据平面**：基于原生 `netifd` 协议扩展与官方 DHCPv6 客户端管理 IPv4/IPv6 WAN 接入。
-- **USB 网络管理**：主系统与 Recovery 均在 USB1（`0x29100000`）上提供 CDC-NCM 管理网口（默认管理地址 `192.168.9.1/24`，初始登录凭据 `root` / `admin`）。主系统默认启用 PAM U3 硬件加速，Recovery 使用软件 NCM。
+- **Web 管理（LuCI）**：SY108 菜单提供设备状态监控、蜂窝网络管理（运营商扫描与选网、NR/LTE 频段/频点/小区锁定、APN 模板、IMS/VoLTE）、短信收发、硬件监测、CPU 调频与 DDR 频率监测、AT 命令终端与 IMEI 管理；系统维护页面提供主系统/Recovery 启动目标切换，软件页面基于 OpenWrt 25.12 的 APK 包管理器提供已装/可安装包查看、本地 `.apk` 上传与软件源配置。
+- **蜂窝数据平面**：基于原生 `netifd` 协议扩展与官方 DHCPv6 客户端管理 IPv4/IPv6 WAN 接入；`ipv6ra` 守护在蜂窝 RA 不续期时维护备用默认路由，并通过 RS 心跳与失败升级链自动恢复 IPv6 连通性。
+- **USB 网络管理**：主系统与 Recovery 均在 USB1（`0x29100000`）上提供 CDC-NCM 管理网口（默认管理地址 `192.168.9.1/24`，初始登录凭据 `root` / `admin`）。主系统默认启用 PAM U3 硬件加速，Recovery 使用软件 NCM；Main 固件同时携带 device/host 两个内核，通过 `udx-usbmode` 在 UBI boot 卷上切换以支持外接 USB 网卡/Wi-Fi 适配器。
 
 ## 现状、已知限制与待办
 
@@ -48,7 +48,7 @@ U-Boot 与 SPL 在 `sy108-uboot-spl` 仓库中独立构建，详见 [构建维�
   - 粗略优化了 USB DWC3 的 PAM U3 硬件卸载加速。
   - USB 3.0 SuperSpeed 链路偶发不稳，目前尚不确定是测试线材/转接头问题还是 PHY/链路参数仍需微调。**✅ 已验证**：根因是链路训练成功后滑入 U1/U2 低功耗态，已由 `002-sy108-usb3-lpm-disable.patch` 修复（`link_state` 全 U0、0% 丢包、~1 ms）。
   - USB 网络目前仅做了 CDC-NCM 支持；RNDIS 与 CDC-ECM 因个人无使用需求暂未适配。**✅ 已验证**：已补齐 `rndis` / `rndis-software` / `ecm` 三档 profile（RNDIS 实测可用；ECM 连通性未实测）。
-  - 当前配置只启用 USB Device，USB Host 不属于交付范围。
+  - Main 固件采用双内核固定角色方案：device 内核提供 NCM 管理口，host 内核驱动外接 USB 网卡/Wi-Fi 适配器；`udx-usbmode` 通过写 UBI boot 卷并重启完成切换，Recovery 始终保持 peripheral。
 - **蜂窝与基带功能**：
   - 目前仅使用中国联通 SIM 卡完成基础测试，其余运营商尚未实测。
   - 不提供基带独立热复位；SIM 卡热插拔重识别尚未完成，现有复位控件不可用。
