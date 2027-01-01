@@ -141,7 +141,7 @@ jobs:
           # a prefix fallback could resurrect a tree built from a different
           # package set. tools/bootstrap.py additionally drops the tmp/ scan
           # state as a second line of defence.
-          key: sy108-v3-${{ matrix.profile }}-${{ hashFiles('manifests/*.json', 'integration/openwrt/**', 'integration/openwrt/target/linux/sprd/patches-7.3/*.patch', 'packages/**', 'configs/**', 'tools/**') }}
+          key: sy108-v3-${{ matrix.profile }}-${{ hashFiles('manifests/*.json', 'integration/openwrt/**', 'integration/openwrt/target/linux/sprd/patches-7.4/*.patch', 'packages/**', 'configs/**', 'tools/**') }}
 
       - name: Prepare builder image
         run: |
@@ -151,7 +151,7 @@ jobs:
         run: |
           KD=$(ls -d out/openwrt-build/build_dir/target-*/linux-sprd_udx710 2>/dev/null || true)
           [ -n "$KD" ] || { echo "No prepared kernel tree in cache; nothing to drop"; exit 0; }
-          want=$(cat integration/openwrt/target/linux/sprd/patches-7.3/*.patch integration/openwrt/target/linux/sprd/udx710/patches-7.3-host/*.patch 2>/dev/null | sha256sum | cut -d' ' -f1)
+          want=$(cat integration/openwrt/target/linux/sprd/patches-7.4/*.patch integration/openwrt/target/linux/sprd/udx710/patches-7.4-host/*.patch 2>/dev/null | sha256sum | cut -d' ' -f1)
           have=$(cat "$KD/.sy108-patch-hash" 2>/dev/null || true)
           if [ "$want" != "$have" ]; then
             echo "target patches changed ($have -> $want): dropping the prepared kernel tree"
@@ -254,7 +254,7 @@ jobs:
         run: |
           KD=$(ls -d out/openwrt-build/build_dir/target-*/linux-sprd_udx710 2>/dev/null || true)
           [ -n "$KD" ] || exit 0
-          cat integration/openwrt/target/linux/sprd/patches-7.3/*.patch integration/openwrt/target/linux/sprd/udx710/patches-7.3-host/*.patch 2>/dev/null | sha256sum | cut -d' ' -f1 > "$KD/.sy108-patch-hash"
+          cat integration/openwrt/target/linux/sprd/patches-7.4/*.patch integration/openwrt/target/linux/sprd/udx710/patches-7.4-host/*.patch 2>/dev/null | sha256sum | cut -d' ' -f1 > "$KD/.sy108-patch-hash"
 
       - name: Collect artifacts
         run: |
@@ -329,7 +329,7 @@ jobs:
           # deliberately does not carry the Wi-Fi changes.
           want=peripheral
           if [ "${{ matrix.profile }}" = "main" ] && \
-             [ -f integration/openwrt/target/linux/sprd/patches-7.3/900-usb-host.patch ]; then
+             [ -f integration/openwrt/target/linux/sprd/patches-7.4/900-usb-host.patch ]; then
             want=host
           fi
           # Parse the FDT instead of grepping for the bare string. The parser

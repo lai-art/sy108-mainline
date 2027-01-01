@@ -1,13 +1,13 @@
 # Firmware embedded into the kernel image
 
-`config-7.3` embeds these blobs through `CONFIG_EXTRA_FIRMWARE`, so they are
+`config-7.4` embeds these blobs through `CONFIG_EXTRA_FIRMWARE`, so they are
 compiled into the kernel instead of being loaded from the rootfs. The mt76
 driver is built in (`CONFIG_MT7921U=y`) and requests its firmware during probe,
 which happens before the squashfs root is mounted — a rootfs copy would come too
 late.
 
 Recovery inherits the setting, because `config-recovery` is *appended* to
-`LINUX_KCONFIG_LIST` rather than replacing `config-7.3` (see
+`LINUX_KCONFIG_LIST` rather than replacing `config-7.4` (see
 `target/linux/sprd/Makefile`). Recovery keeps `CONFIG_USB_DWC3_GADGET=y`, so the
 card can never enumerate there and the blobs are dead weight of roughly 870 KB.
 Adding `# CONFIG_CFG80211 is not set` and `CONFIG_EXTRA_FIRMWARE=""` to

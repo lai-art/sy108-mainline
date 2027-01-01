@@ -1,8 +1,9 @@
 005-target-kernel-version.patch
-010-kernel-7.3-build.patch
-020-kernel-7.3-userspace.patch
+010-kernel-7.4-build.patch
+020-kernel-7.4-userspace.patch
 030-procd-child-lifecycle.patch
 040-sysupgrade-prepare-hook.patch
 050-dnsmasq-jail-pidfile.patch
 060-procd-jail-status.patch
 070-wifi-default-network.patch
+080-sy108-apk-feeds.patch

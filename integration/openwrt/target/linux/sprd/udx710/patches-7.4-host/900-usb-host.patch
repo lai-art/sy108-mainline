@@ -1,0 +1,14 @@
+diff --git a/arch/arm64/boot/dts/sprd/udx710-sy108.dts b/arch/arm64/boot/dts/sprd/udx710-sy108.dts
+--- a/arch/arm64/boot/dts/sprd/udx710-sy108.dts
++++ b/arch/arm64/boot/dts/sprd/udx710-sy108.dts
+@@ -27,7 +27,9 @@
+ &usb1_dwc3 {
+ 	/* Single merged USB 3.0 port. Peripheral keeps the NCM management
+ 	 * interface; host drives a downstream adapter such as AX88179. */
+-	sprd,pamu3-offload;
++	dr_mode = "host";
++	/* Static host role for the secondary USB kernel; device and recovery
++	 * kernels keep the peripheral NCM gadget from udx710-sy108.dtsi. */
+ 	/* The programmed 5160-byte RX FIFO holds five 1024-byte packets plus
+ 	 * setup/clock-crossing space. Wait for four free packet slots before
+ 	 * ERDY and advertise four credits, leaving one packet of headroom.

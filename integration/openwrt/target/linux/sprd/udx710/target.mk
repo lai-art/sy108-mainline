@@ -3,11 +3,14 @@ ARCH:=aarch64
 SUBTARGET:=udx710
 BOARDNAME:=UDX710 boards
 CPU_TYPE:=cortex-a55
+# Cortex-A55 完整兼容 ARMv8-A；沿用官方 aarch64_generic 包架构，使设备上的
+# APK/LuCI 软件包管理器可以直接使用 downloads.openwrt.org 的 25.12.7 feed。
+ARCH_PACKAGES:=aarch64_generic
 define Target/Description
   Build OpenWrt for SY108 using the UDX710 SoC.
 endef
 
-# Linux 7.3 removed ALSA's OSS emulation. Keep OpenWrt's sound-core package
+# Linux 7.4 removed ALSA's OSS emulation. Keep OpenWrt's sound-core package
 # aligned with the ALSA objects supplied by this target kernel.
 SOUNDCORE_LOAD = soundcore snd snd-hwdep snd-seq-device snd-rawmidi snd-timer snd-pcm snd-compress
 SOUNDCORE_FILES = \

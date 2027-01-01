@@ -1,7 +1,28 @@
 # 构建维护
 
-外部源码版本与校验信息集中在 `manifests/kernel.json`、`manifests/openwrt.json` 及 `integration/openwrt/feeds.conf`。当前基线为 Linux v7.3 与 OpenWrt **v25.12.6**。
+外部源码版本与校验信息集中在 `manifests/kernel.json`、`manifests/openwrt.json` 及 `integration/openwrt/feeds.conf`。当前基线为 Linux **v7.4** 与 OpenWrt **v25.12.7**。
 
+> **2027-01-01 内核基线升级**：Linux `v7.3`（定制仓库 `14658d97`）→ **`v7.4`**（`bff023e2`，定制仓库 `lai-art/linux-udx710` 新提交 `faf64d9a`）。
+> 以 v7.3 快照为基线三方合并 v7.4，保留并重基了 SY108 平台驱动、DT、SIP C/SIPA、PAMU3/DWC3 gadget 与 USB host 双内核适配；
+> 冲突集中在 `drivers/dma/sprd-dma.c`、`drivers/nvmem/sprd-efuse.c`、`drivers/staging/Kconfig`、`drivers/thermal/sprd_thermal.c`、
+> `drivers/usb/dwc3/{dwc3-of-simple,gadget}.c`、`drivers/usb/gadget/function/{f_ncm,u_ether}.c`，均已按 v7.4 新 API 解决。
+> 平台补丁目录同步改为 `patches-7.4/`、`udx710/patches-7.4-host/`，配置改为 `config-7.4` / `config-7.4-host`；`005-sprd-dma` 补丁按 v7.4 的 `clk_bulk` 改动重基，新增 `003-sy108-usb-fixed-role.patch` 将主/恢复系统 DTB 固定为 peripheral（host 内核由 `900-usb-host.patch` 固定为 host），其余补丁均已在新树上验证可应用。
+> OpenWrt 的 `010-kernel-7.4-build.patch` 同时覆盖 7.3/7.4 的 `cmd_syscalls`、CRC32 模块命名差异。
+
+> **2027-01-01 基线升级**：OpenWrt `v25.12.6`（`64900e75`）→ `v25.12.7`（`9b2171e9`）。
+> 25.12.7 是安全更新（uhttpd `/ubus` 未认证堆损坏可 root 执行、dropbear/OpenSSL/Mbed TLS/busybox/procd 等修复），官方强烈建议升级。
+> `integration/openwrt/patches/020-kernel-7.4-userspace.patch` 移除了 strace Makefile 的
+> `--enable-bundled=yes` hunk：25.12.7 已把 strace 升级到 6.18 并默认启用 bundled 头文件，
+> 保留该 hunk 会重复且上下文不再匹配；其余 6 个板级补丁的目标文件在 25.12.7 与 25.12.6
+> 完全一致（`040-sysupgrade` 也已对新版 `sysupgrade` 通过 `git apply --check`），全部 7 个补丁保持兼容。
+> 同日补齐 OpenWrt 包管理器：Main/Recovery 配置启用 `CONFIG_USE_APK=y`、`CONFIG_SIGNED_PACKAGES=y`、
+> `CONFIG_PER_FEED_REPO=y`、`apk-mbedtls`、`luci-app-package-manager` 与中文翻译；
+> `target.mk` 设置 `ARCH_PACKAGES:=aarch64_generic`，新增 `080-sy108-apk-feeds.patch`
+> 去掉不存在的 `targets/sprd/udx710/packages` 与本地 `sy108` feed 行，使 APK 软件源使用官方
+> 25.12.7 `aarch64_generic` feed；板级补丁总数变为 9 个。
+> 当时内核仍 pin Linux v7.3 / `14658d97`，LuCI 与 feeds 引用未改动；同日随后升级到 v7.4（见上）。
+> `sy108-build:25.12.6` 只是本地编译容器镜像的标签，不是 OpenWrt 源码版本，本次不随源码 pin 改动。
+>
 > **2026-11-14 基线升级**：OpenWrt `v25.12.5`（`f0a60eee`）→ `v25.12.6`（`64900e75`，发布于 2026-10-18）。
 > 25.12.6 是安全更新（uhttpd 未认证远程漏洞、Mbed TLS 3.6.7、hostapd/wpa_supplicant 等），官方强烈建议升级。
 > 升级前用与 CI 同款的 `git apply --check`，在 25.12.6 源码上干跑 `integration/openwrt/series`
@@ -19,14 +40,14 @@
 
 `tools/bootstrap.py` 负责准备 OpenWrt 构建树：
 1. 浅拉取 `manifests/openwrt.json` 锁定的 OpenWrt 官方提交；
-2. 按 `integration/openwrt/series` 顺序应用板级补丁（Linux 7.3 兼容、target 内核版本支持、`procd` 状态修复及 `sysupgrade` 板级钩子）；
+2. 按 `integration/openwrt/series` 顺序应用板级补丁（Linux 7.4 兼容、target 内核版本支持、`procd` 状态修复及 `sysupgrade` 板级钩子）；
 3. 同步 `integration/openwrt/target/` 与本地 `packages/` feed。
 
 重复运行 `bootstrap.py` 会复用已有 `out/openwrt-build`，仅同步 target 与内核清单，保留已编译工具链与包缓存。
 
 ## 板级内核补丁
 
-`integration/openwrt/target/linux/sprd/patches-$(KERNEL_PATCHVER)/`（当前 `patches-7.3/`，`KERNEL_PATCHVER:=7.3`）下的 `*.patch` 由 OpenWrt 内核构建自动应用：`PATCH_DIR = $(CURDIR)/patches-$(KERNEL_PATCHVER)`，`CURDIR` 即 `target/linux/sprd`，按文件名字典序全量应用。**不要在 `integration/openwrt/series` 里登记内核补丁**——该 series 只覆盖 OpenWrt 源码树本身的板级补丁，内核补丁登记在那里不会生效（也不会报错）。
+`integration/openwrt/target/linux/sprd/patches-$(KERNEL_PATCHVER)/`（当前 `patches-7.4/`，`KERNEL_PATCHVER:=7.4`）下的 `*.patch` 由 OpenWrt 内核构建自动应用：`PATCH_DIR = $(CURDIR)/patches-$(KERNEL_PATCHVER)`，`CURDIR` 即 `target/linux/sprd`，按文件名字典序全量应用。**不要在 `integration/openwrt/series` 里登记内核补丁**——该 series 只覆盖 OpenWrt 源码树本身的板级补丁，内核补丁登记在那里不会生效（也不会报错）。
 
 当前补丁：
 
@@ -37,7 +58,7 @@
 
 构建树在 `out/openwrt-build` 中被缓存，新增或修改补丁**不会**自动触发内核重编。为此 CI 有两道保护，本地构建时同样应手动执行：
 
-1. `Drop cached kernel when target patches change` —— `patches-7.3/*.patch` 的合并哈希与 `build_dir/target-*/linux-sprd_udx710/.sy108-patch-hash` 不一致时删除准备好的内核树，强制重放补丁。本地等价操作：
+1. `Drop cached kernel when target patches change` —— `patches-7.4/*.patch` 的合并哈希与 `build_dir/target-*/linux-sprd_udx710/.sy108-patch-hash` 不一致时删除准备好的内核树，强制重放补丁。本地等价操作：
    ```sh
    rm -rf out/openwrt-build/build_dir/target-*/linux-sprd_udx710
    ```
@@ -49,13 +70,13 @@
 
 这道校验针对的是一种很难从现象上区分的失败：补丁没进 DTB 时镜像照样能启动、照样能训练到 SuperSpeed，只是链路会持续滑回 U1/U2，看起来和线材问题一模一样。详见[已验证改动](verified-changes.md)。
 
-新增补丁时：序号接着排（`003-`…），必须能在锁定内核提交 `14658d97` 上、且在前面所有补丁之后干净应用；改动只碰 `arch/arm64/boot/dts/sprd/` 与 `drivers/` 内必要文件，不要改 `manifests/kernel.json`（该文件锁定的是内核归档身份，加平台补丁不需要动它）。
+新增补丁时：序号接着排（`003-`…），必须能在锁定内核提交 `faf64d9a` 上、且在前面所有补丁之后干净应用；改动只碰 `arch/arm64/boot/dts/sprd/` 与 `drivers/` 内必要文件，不要改 `manifests/kernel.json`（该文件锁定的是内核归档身份，加平台补丁不需要动它）。
 
 ## 更新内核源码锁定
 
 本仓库内的 `components/` 与 `packages/` 直接由本地源码树参与构建；`linux-udx710` 内核源码则通过 `manifests/kernel.json` 锁定仓库地址与提交哈希。更新内核时，保持 `manifests/kernel.json` 中的 `version`、上游标签和提交、本地合并提交、归档名及 SHA-256 一致；导出目录和 OpenWrt 内核版本由 `version` 派生。`tools/build/kernel-source.py` 导出锁定提交并校验归档，同时更新构建树的 `LINUX_KERNEL_HASH`。
 
-Linux v7.3 的合并以官方 v7.3-rc7 为三方合并基线。仓库原先导入的 rc7 根提交与该官方提交的 Git tree 完全一致，合并保留本地系列并建立正式上游祖先关系。AUDCP 实验接入不在当前内核树中；MCDT 的 ROC1 适配及 Binding 单独保留。
+Linux v7.4 的合并以 v7.3 快照为基线，保留全部 SY108 平台补丁并解决与 7.4 新 API 的冲突（分配辅助函数、DMA `clk_bulk`、DWC3 gadget 流处理与请求回收、USB gadget 日志宏等）。AUDCP 实验接入不在当前内核树中；MCDT 的 ROC1 适配及 Binding 单独保留。内核仓库地址已切换到 `lai-art/linux-udx710`，锁定提交为 `faf64d9a12be9f25d67e6ccf2060913e67d7be07`。
 
 ## 单树双配置构建
 

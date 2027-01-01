@@ -20,7 +20,7 @@ include $(INCLUDE_DIR)/package.mk
 
 Build/Prepare = $(call SY108/Prepare,$(PKG_BUILD_DIR))
 
-# 不依赖 +kmod-tun：本树 target/linux/sprd/udx710/config-7.3 里 TUN 是 =y
+# 不依赖 +kmod-tun：本树 target/linux/sprd/udx710/config-7.4 里 TUN 是 =y
 # （已编进内核，built_config 中 kernel.config:CONFIG_TUN=y），镜像里没有也
 # 不该有 kmod-tun 包。写成 +kmod-tun 只会在镜像里多一个空 ipk。
 # /dev/net/tun 由 devtmpfs 按 misc 设备自动生成（CONFIG_DEVTMPFS_MOUNT=y）。

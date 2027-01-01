@@ -21,8 +21,8 @@ diff --git a/drivers/dma/sprd-dma.c b/drivers/dma/sprd-dma.c
  };
  
  /* SPRD dma device */
-@@ -212,6 +215,9 @@
- 	struct clk		*ashb_clk;
+@@ -211,6 +214,9 @@
+ 	struct clk_bulk_data	clks[2];
  	int			irq;
  	u32			total_chns;
 +	bool			use_hrtimer_poll;
@@ -31,7 +31,7 @@ diff --git a/drivers/dma/sprd-dma.c b/drivers/dma/sprd-dma.c
  	struct sprd_dma_chn	channels[] __counted_by(total_chns);
  };
  
-@@ -533,6 +539,7 @@
+@@ -513,6 +519,7 @@
  
  static void sprd_dma_start(struct sprd_dma_chn *schan)
  {
@@ -39,7 +39,7 @@ diff --git a/drivers/dma/sprd-dma.c b/drivers/dma/sprd-dma.c
  	struct virt_dma_desc *vd = vchan_next_desc(&schan->vc);
  
  	if (!vd)
-@@ -556,6 +563,12 @@
+@@ -536,6 +543,12 @@
  	sprd_dma_set_uid(schan);
  	sprd_dma_set_pending(schan, true);
  	sprd_dma_enable_chn(schan);
@@ -52,7 +52,7 @@ diff --git a/drivers/dma/sprd-dma.c b/drivers/dma/sprd-dma.c
  
  	if (schan->dev_id == SPRD_DMA_SOFTWARE_UID &&
  	    schan->chn_mode != SPRD_DMA_DST_CHN0 &&
-@@ -565,6 +578,12 @@
+@@ -545,6 +558,12 @@
  
  static void sprd_dma_stop(struct sprd_dma_chn *schan)
  {
@@ -65,7 +65,7 @@ diff --git a/drivers/dma/sprd-dma.c b/drivers/dma/sprd-dma.c
  	sprd_dma_stop_and_disable(schan);
  	sprd_dma_set_pending(schan, false);
  	sprd_dma_unset_uid(schan);
-@@ -639,6 +658,7 @@
+@@ -619,6 +638,7 @@
  static void sprd_dma_free_chan_resources(struct dma_chan *chan)
  {
  	struct sprd_dma_chn *schan = to_sprd_dma_chan(chan);
@@ -73,24 +73,24 @@ diff --git a/drivers/dma/sprd-dma.c b/drivers/dma/sprd-dma.c
  	struct virt_dma_desc *cur_vd = NULL;
  	unsigned long flags;
  
-@@ -647,11 +667,13 @@
+@@ -627,11 +647,13 @@
  		cur_vd = &schan->cur_desc->vd;
  
  	sprd_dma_stop(schan);
-+	if (cur_vd)
-+		vchan_terminate_vdesc(cur_vd);
- 	spin_unlock_irqrestore(&schan->vc.lock, flags);
- 
--	if (cur_vd)
--		sprd_dma_free_desc(cur_vd);
+-	spin_unlock_irqrestore(&schan->vc.lock, flags);
 -
+ 	if (cur_vd)
+-		sprd_dma_free_desc(cur_vd);
++		vchan_terminate_vdesc(cur_vd);
++	spin_unlock_irqrestore(&schan->vc.lock, flags);
+ 
 +	if (sdev->irq > 0)
 +		synchronize_irq(sdev->irq);
 +	vchan_synchronize(&schan->vc);
  	vchan_free_chan_resources(&schan->vc);
  	pm_runtime_put(chan->device->dev);
  }
-@@ -1041,6 +1063,13 @@
+@@ -1021,6 +1043,13 @@
  	struct dma_slave_config *slave_cfg = &schan->slave_cfg;
  
  	memcpy(slave_cfg, config, sizeof(*config));
@@ -104,21 +104,21 @@ diff --git a/drivers/dma/sprd-dma.c b/drivers/dma/sprd-dma.c
  	return 0;
  }
  
-@@ -1082,13 +1111,22 @@
+@@ -1062,15 +1091,24 @@
  	sprd_dma_stop(schan);
  
  	vchan_get_all_descriptors(&schan->vc, &head);
-+	if (cur_vd)
-+		vchan_terminate_vdesc(cur_vd);
- 	spin_unlock_irqrestore(&schan->vc.lock, flags);
+-	spin_unlock_irqrestore(&schan->vc.lock, flags);
 -
--	if (cur_vd)
+ 	if (cur_vd)
 -		sprd_dma_free_desc(cur_vd);
++		vchan_terminate_vdesc(cur_vd);
++	spin_unlock_irqrestore(&schan->vc.lock, flags);
  
  	vchan_dma_desc_free_list(&schan->vc, &head);
  	return 0;
-+}
-+
+ }
+ 
 +static void sprd_dma_synchronize(struct dma_chan *chan)
 +{
 +	struct sprd_dma_dev *sdev = to_sprd_dma_dev(chan);
@@ -127,15 +127,15 @@ diff --git a/drivers/dma/sprd-dma.c b/drivers/dma/sprd-dma.c
 +	if (sdev->irq > 0)
 +		synchronize_irq(sdev->irq);
 +	vchan_synchronize(&schan->vc);
- }
- 
- static void sprd_dma_free_desc(struct virt_dma_desc *vd)
-@@ -1109,6 +1147,26 @@
- 
- 	schan->dev_id = slave_id;
- 	return true;
 +}
 +
+ static void sprd_dma_free_desc(struct virt_dma_desc *vd)
+ {
+ 	struct sprd_dma_desc *sdesc = to_sprd_dma_desc(vd);
+@@ -1091,6 +1129,26 @@
+ 	return true;
+ }
+ 
 +static enum hrtimer_restart sprd_dma_poll_timer(struct hrtimer *timer)
 +{
 +	struct sprd_dma_dev *sdev = container_of(timer, struct sprd_dma_dev,
@@ -154,19 +154,20 @@ diff --git a/drivers/dma/sprd-dma.c b/drivers/dma/sprd-dma.c
 +		return HRTIMER_NORESTART;
 +	hrtimer_forward_now(timer, ms_to_ktime(2));
 +	return HRTIMER_RESTART;
- }
- 
++}
++
  static int sprd_dma_probe(struct platform_device *pdev)
-@@ -1152,7 +1210,7 @@
- 	if (!sdev)
- 		return -ENOMEM;
+ {
+ 	struct device_node *np = pdev->dev.of_node;
+@@ -1138,14 +1196,23 @@
+ 	if (ret)
+ 		return dev_err_probe(&pdev->dev, ret, "get clocks failed\n");
  
--	sdev->clk = devm_clk_get(&pdev->dev, "enable");
-+	sdev->clk = devm_clk_get_optional(&pdev->dev, "enable");
- 	if (IS_ERR(sdev->clk)) {
- 		dev_err(&pdev->dev, "get enable clock failed\n");
- 		return PTR_ERR(sdev->clk);
-@@ -1168,6 +1226,19 @@
+-	if (!sdev->clks[0].clk)
+-		return dev_err_probe(&pdev->dev, -ENOENT,
+-				     "get enable clock failed\n");
+-
+ 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
  	if (!res || resource_size(res) < SPRD_DMA_GLB_REQ_UID_OFFSET + 64 * 4)
  		return dev_err_probe(&pdev->dev, -EINVAL,
  				     "DMA register window too small\n");
@@ -186,7 +187,7 @@ diff --git a/drivers/dma/sprd-dma.c b/drivers/dma/sprd-dma.c
  	sdev->glb_base = devm_ioremap_resource(&pdev->dev, res);
  	if (IS_ERR(sdev->glb_base))
  		return PTR_ERR(sdev->glb_base);
-@@ -1211,6 +1282,7 @@
+@@ -1189,6 +1256,7 @@
  	sdev->dma_dev.device_pause = sprd_dma_pause;
  	sdev->dma_dev.device_resume = sprd_dma_resume;
  	sdev->dma_dev.device_terminate_all = sprd_dma_terminate_all;
@@ -194,7 +195,7 @@ diff --git a/drivers/dma/sprd-dma.c b/drivers/dma/sprd-dma.c
  
  	for (i = 0; i < chn_count; i++) {
  		dma_chn = &sdev->channels[i];
-@@ -1242,6 +1314,12 @@
+@@ -1220,6 +1288,12 @@
  		goto err_register;
  	}
  
@@ -207,13 +208,13 @@ diff --git a/drivers/dma/sprd-dma.c b/drivers/dma/sprd-dma.c
  	sprd_dma_info.dma_cap = sdev->dma_dev.cap_mask;
  	ret = of_dma_controller_register(np, of_dma_simple_xlate,
  					 &sprd_dma_info);
-@@ -1266,6 +1344,9 @@
- 	struct sprd_dma_chn *c, *cn;
+@@ -1245,6 +1319,9 @@
  
  	pm_runtime_get_sync(&pdev->dev);
-+
+ 
 +	if (sdev->use_hrtimer_poll)
 +		hrtimer_cancel(&sdev->poll_timer);
- 
++
  	/* explicitly free the irq */
  	if (sdev->irq > 0)
+ 		devm_free_irq(&pdev->dev, sdev->irq, sdev);

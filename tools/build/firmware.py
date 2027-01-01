@@ -43,12 +43,12 @@ if luci.is_dir():
         raise SystemExit(f'{luci} 里还有未清理的 SY108 LuCI 改动，先 git -C {luci} checkout -- . 再构建')
     if rc != 0:
         print(f'firmware: 跳过 LuCI 视图检查（git 返回 {rc}）', file=sys.stderr)
-host_patches = PROJECT / 'integration/openwrt/target/linux/sprd/udx710/patches-7.3-host'
-# OpenWrt 的补丁目录是 target/linux/sprd/patches-7.3（config 才在 udx710/ 下）。
-# 这里以前写成 target/linux/sprd/udx710/patches-7.3：copytree 不会建它，早期
+host_patches = PROJECT / 'integration/openwrt/target/linux/sprd/udx710/patches-7.4-host'
+# OpenWrt 的补丁目录是 target/linux/sprd/patches-7.4（config 才在 udx710/ 下）。
+# 这里以前写成 target/linux/sprd/udx710/patches-7.4：copytree 不会建它，早期
 # copyfile 会抛 FileNotFoundError，加了 mkdir 之后变成“静默拷进没人读的目录”，
 # run #201 的 dt-role 检查才暴露：DTB 里 dr_mode 还是 peripheral。
-PATCH_DIR = 'target/linux/sprd/patches-7.3'
+PATCH_DIR = 'target/linux/sprd/patches-7.4'
 # copytree(dirs_exist_ok) overwrites but never deletes. A HOST build in this
 # same tree leaves 900-usb-host.patch behind, and the next main build would
 # silently compile a host kernel with the widget role. Drop them first.
@@ -63,7 +63,7 @@ if a.profile == 'host':
     # Same source tree, two static roles: the variant kernel config plus the
     # DTS override. Both live beside the device files so a diff makes the
     # difference obvious.
-    host_config = (PROJECT / 'integration/openwrt/target/linux/sprd/udx710/config-7.3-host').read_text()
+    host_config = (PROJECT / 'integration/openwrt/target/linux/sprd/udx710/config-7.4-host').read_text()
     # The kernel build itself runs inside the container, where this checkout is
     # always mounted at /project (tools/lib/workspace.py pins that mount), so
     # CONFIG_EXTRA_FIRMWARE_DIR stays that literal path. Check the blobs here
@@ -81,9 +81,9 @@ if a.profile == 'host':
     if missing:
         raise SystemExit(f'missing embedded firmware under {firmware_dir}: ' + ', '.join(missing))
     if 'CONFIG_EXTRA_FIRMWARE_DIR="/project/integration/openwrt/firmware"' not in host_config:
-        raise SystemExit('config-7.3-host lost CONFIG_EXTRA_FIRMWARE_DIR=/project/...; '
+        raise SystemExit('config-7.4-host lost CONFIG_EXTRA_FIRMWARE_DIR=/project/...; '
                          'the container mount would no longer resolve the blobs')
-    (tree / 'target/linux/sprd/udx710/config-7.3').write_text(host_config)
+    (tree / 'target/linux/sprd/udx710/config-7.4').write_text(host_config)
     patch_dir = tree / PATCH_DIR
     patch_dir.mkdir(parents=True, exist_ok=True)
     for patch in host_patches.glob('*.patch'):

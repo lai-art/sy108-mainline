@@ -1,11 +1,11 @@
 {
-  "repo": "https://github.com/jason-liu-4980/linux-udx710.git",
+  "repo": "https://github.com/lai-art/linux-udx710.git",
   "upstream": "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git",
-  "upstream_tag": "v7.3",
-  "upstream_commit": "c03c1a14507dfaf8b856c2608f9ac216021fc222",
-  "commit": "14658d97220a06e34976d703e167073462390c78",
-  "archive": "linux-7.3.0-sy108-14658d97220a.tar.gz",
-  "version": "7.3.0",
-  "sha256": "41352bb0e5fd3aac1cf7b50da0c08c2f7527da03760d3dde440f688d4e82b62a",
-  "tree_sha256": "f2831a3443f67d45f5d7f620f6a45ecb8e1d42f015ee87d1912c1c7d50436b03"
+  "upstream_tag": "v7.4",
+  "upstream_commit": "bff023e2cc93e997327b43f4526eafbdf1b62eb8",
+  "commit": "faf64d9a12be9f25d67e6ccf2060913e67d7be07",
+  "archive": "linux-7.4.0-sy108-faf64d9a12be.tar.gz",
+  "version": "7.4.0",
+  "sha256": "2366196039ab87e6a3b12d526710f0f45b3ee0062bcce9a479c4d63e996ef7a1",
+  "tree_sha256": "3a83a58f39a76421db9575246f0e3d6a13bde18aa0a079d943e5a689f54e7195"
 }

@@ -1,5 +1,5 @@
 {
   "upstream": "https://git.openwrt.org/openwrt/openwrt.git",
-  "upstream_tag": "v25.12.6",
-  "upstream_commit": "64900e756efa667774214f9c6b17c113222e01f7"
+  "upstream_tag": "v25.12.7",
+  "upstream_commit": "9b2171e9c4934faed2e074f9075c26686b55b505"
 }
