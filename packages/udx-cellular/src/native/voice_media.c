@@ -1175,7 +1175,8 @@ static void dsp_write_trigger(const char *name)
 }
 
 /* stop 复位（清熔断/smsg/状态，firmware_pos 归零）→ 重灌 5MB 裸固件
- * （/vendor/firmware/agdsp，init.d 开机从 nr_agdsp 卷提取缓存）→
+ * （/vendor/firmware/agdsp 软链，由 /usr/libexec/udx-voice-fw 从 nr_agdsp
+ * 卷剥 512B DHTB 头提取到 /tmp/udx-voice-fw/agdsp）→
  * start → 轮询 running=1 ready=1（最多 5 秒） */
 static bool dsp_hard_reset(void)
 {

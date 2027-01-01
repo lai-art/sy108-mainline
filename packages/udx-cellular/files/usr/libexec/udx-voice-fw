@@ -1,0 +1,186 @@
+#!/bin/sh
+# Prepare AGDSP runtime firmware and VBC profiles under /vendor/firmware,
+# and boot AGDSP once when it is not already running.
+#
+# Why this exists:
+#   - Kernel udx710-voice looks for VBC profiles in /vendor/firmware/, while the
+#     package ships them in /lib/firmware/.
+#   - The driver requires userspace to upload the AGDSP image through the
+#     `agdsp` sysfs node before `start` (firmware_pos > 0); nr_agdsp on flash is
+#     a DHTB container whose first 512 bytes must be stripped so the entry
+#     vector sits at dsp_mem + 0x80.
+#   - dsp_hard_reset() in voice_media.c reads /vendor/firmware/agdsp.
+#
+# Idempotent: never stops or reloads an AGDSP that reports running=1, so
+# restarting udx-cellular cannot disrupt an active call. Firmware cache lives
+# on /tmp tmpfs; only tiny symlinks are placed under /vendor/firmware.
+
+DSP_SYSFS=/sys/bus/platform/devices/udx710-voice
+VENDOR_FW=/vendor/firmware
+LIB_FW=/lib/firmware
+CACHE_DIR=/tmp/udx-voice-fw
+CACHE_FW=$CACHE_DIR/agdsp
+
+log_msg() {
+	logger -t udx-voice-fw "$*" 2>/dev/null || true
+}
+
+find_agdsp_ubi_dev() {
+	for d in /sys/class/ubi/ubi*_*; do
+		[ -d "$d" ] || continue
+		[ -r "$d/name" ] || continue
+		[ "$(cat "$d/name" 2>/dev/null)" = "nr_agdsp" ] || continue
+		dev="/dev/${d##*/}"
+		if [ -c "$dev" ]; then
+			echo "$dev"
+			return 0
+		fi
+		# Fallback when devtmpfs/mdev has not created the volume node.
+		if [ -r "$d/dev" ]; then
+			majmin=$(cat "$d/dev" 2>/dev/null)
+			case "$majmin" in
+				*:*)
+					node="$CACHE_DIR/ubi-${d##*/}"
+					if [ ! -c "$node" ]; then
+						mknod "$node" c "${majmin%:*}" "${majmin#*:}" 2>/dev/null || continue
+					fi
+					echo "$node"
+					return 0
+					;;
+			esac
+		fi
+	done
+	return 1
+}
+
+extract_agdsp() {
+	[ -s "$CACHE_FW" ] && return 0
+	udev=$(find_agdsp_ubi_dev) || {
+		log_msg "nr_agdsp UBI volume not found; AGDSP hard reset unavailable"
+		return 1
+	}
+
+	magic=$(dd if="$udev" bs=4 count=1 2>/dev/null | tr -d '\000\r\n')
+	[ "$magic" = "DHTB" ] || {
+		log_msg "nr_agdsp has unexpected header ($magic), expected DHTB"
+		return 1
+	}
+
+	# DHTB +0x30 holds payload byte length (5 MiB = 5242880 on SY108).
+	len=5242880
+	if command -v od >/dev/null 2>&1; then
+		v=$(dd if="$udev" bs=1 skip=48 count=4 2>/dev/null | od -An -tu4 | tr -d ' \r\n')
+		case "$v" in
+			''|*[!0-9]*) ;;
+			*)
+				if [ "$v" -ge 65536 ] && [ "$v" -le 6291456 ]; then
+					len=$v
+				fi
+				;;
+		esac
+	fi
+
+	# Cross-check against UBI volume size (data_bytes) when exposed by sysfs.
+	for d in /sys/class/ubi/ubi*_*; do
+		[ -d "$d" ] || continue
+		[ "$(cat "$d/name" 2>/dev/null)" = "nr_agdsp" ] || continue
+		db=$(cat "$d/data_bytes" 2>/dev/null)
+		case "$db" in
+			''|*[!0-9]*) ;;
+			*)
+				if [ "$len" -gt "$((db - 512))" ]; then
+					log_msg "DHTB payload length $len exceeds nr_agdsp data_bytes $db"
+					return 1
+				fi
+				;;
+		esac
+		break
+	done
+
+	tmp="$CACHE_FW.tmp.$$"
+	rm -f "$tmp"
+	full=$((len / 512))
+	rem=$((len % 512))
+	if ! dd if="$udev" of="$tmp" bs=512 skip=1 count="$full" 2>/dev/null; then
+		rm -f "$tmp"
+		return 1
+	fi
+	if [ "$rem" -gt 0 ]; then
+		if ! dd if="$udev" bs=1 skip="$((512 + full * 512))" count="$rem" >>"$tmp" 2>/dev/null; then
+			rm -f "$tmp"
+			return 1
+		fi
+	fi
+
+	got=$(wc -c <"$tmp" | tr -d ' \r\n')
+	banner=$(dd if="$tmp" bs=1 count=16 2>/dev/null | tr -d '\000\r\n')
+	if [ "$got" != "$len" ] || [ -z "$banner" ]; then
+		log_msg "AGDSP payload verification failed (got=$got want=$len)"
+		rm -f "$tmp"
+		return 1
+	fi
+
+	mv -f "$tmp" "$CACHE_FW"
+	log_msg "extracted AGDSP payload ($len bytes) from $udev to $CACHE_FW"
+	return 0
+}
+
+prepare_files() {
+	mkdir -p "$CACHE_DIR" "$VENDOR_FW" || return 1
+	for name in audio_structure dsp_vbc cvs; do
+		if [ -f "$LIB_FW/$name" ]; then
+			ln -sf "$LIB_FW/$name" "$VENDOR_FW/$name"
+		fi
+	done
+	if extract_agdsp; then
+		ln -sf "$CACHE_FW" "$VENDOR_FW/agdsp"
+	else
+		return 1
+	fi
+	return 0
+}
+
+boot_agdsp_once() {
+	[ -r "$DSP_SYSFS/status" ] || return 0
+	st=$(cat "$DSP_SYSFS/status" 2>/dev/null)
+	case "$st" in
+		*running=1*) return 0 ;;
+	esac
+	[ -s "$VENDOR_FW/agdsp" ] || return 1
+
+	# Same sequence as dsp_hard_reset() in voice_media.c:
+	# stop (resets firmware_pos) -> upload image -> start -> wait ready.
+	echo 1 >"$DSP_SYSFS/stop" 2>/dev/null || true
+	if ! cat "$VENDOR_FW/agdsp" >"$DSP_SYSFS/agdsp" 2>/dev/null; then
+		log_msg "AGDSP sysfs upload failed"
+		return 1
+	fi
+	echo 1 >"$DSP_SYSFS/start" 2>/dev/null || return 1
+
+	i=0
+	while [ "$i" -lt 25 ]; do
+		st=$(cat "$DSP_SYSFS/status" 2>/dev/null)
+		case "$st" in
+			*running=1*ready=1*|*ready=1*running=1*)
+				log_msg "AGDSP booted ($st)"
+				return 0
+				;;
+		esac
+		sleep 0.2 2>/dev/null || sleep 1
+		i=$((i + 1))
+	done
+	log_msg "AGDSP boot did not report running=1/ready=1 (status: $st)"
+	return 1
+}
+
+main() {
+	ok=0
+	prepare_files || ok=1
+	if [ "$ok" -eq 0 ]; then
+		boot_agdsp_once || log_msg "initial AGDSP boot skipped or failed; voice_media will retry on demand"
+	fi
+	# Never block or fail udx-cellular startup on audio preparation.
+	exit 0
+}
+
+main "$@"
