@@ -16,6 +16,7 @@
 | `593a92e` | 优化 HOST/device 双内核切换：sysupgrade 后刷新 `device.kernel`、全量回读、跳过重复写入、日志轮转与 `boot_kernel` 状态 |
 | `cfc64df` | 改为默认手动切换：`sy108-usbmode switch host\|device` 后台执行并立即返回，状态输出 `switching`/`switch_target`，自动探测改为 `auto on` 可选 |
 | `61a00a4` | 新增 LuCI「系统 → USB 模式」页面（`luci-app-sy108-usbmode`），后台页面手动触发切换并轮询后台进度 |
+| `11fe45d` | 修复 `50-udx-usb-lan` 入库 CRLF、WSS 并发写 SSL 锁、CI `workflow_dispatch.profile`、APK/架构门禁与首页 fit 隐藏门控 |
 
 ## 待处理清单
 
@@ -23,15 +24,15 @@
 |---|---|---|---|---|---|---|
 | T-01 | P0 | 待确认 | 构建 | Linux 7.4 与平台驱动编译验证；当前 GitHub Actions 运行 `53104839119` 仍在编译 | `https://github.com/lai-art/sy108-mainline/actions/runs/53104839119` | `build-main` 与 `build-recovery` 均成功并产出 `sysupgrade.bin` / `boot.bin` |
 | T-02 | P0 | 待确认 | 内核配置 | `config-7.4`、`config-7.4-host`、`config-recovery` 从 7.3 沿用，需核对 7.4 新增/删除 Kconfig 符号 | `integration/openwrt/target/linux/sprd/udx710/config-7.4*` | 构建无 `__unmet direct dependencies` / 未知符号告警；关键功能项在 `.config` 中保留 |
-| T-03 | P1 | 待办 | CI | `workflow_dispatch` 的 `profile` 输入（main/recovery/both）目前未生效，仍总是构建双剖面 | `.github/workflows/build-firmware.yml` | 选择 `main` 时仅运行 `build-main`，选择 `recovery` 时仅运行 `build-recovery` |
-| T-04 | P1 | 待办 | CI | 增加包管理器与架构门禁：检查 `openwrt.config` 含 `CONFIG_PACKAGE_luci-app-package-manager=y`、`CONFIG_TARGET_ARCH_PACKAGES="aarch64_generic"` 等 | `.github/workflows/build-firmware.yml` | 缺少关键配置时构建失败 |
+| T-03 | P1 | 待验证 | CI | `workflow_dispatch` 的 `profile` 输入已接入矩阵表达式（`11fe45d`），待验证单剖面运行 | `.github/workflows/build-firmware.yml` | 选择 `main` 时仅运行 `build-main`，选择 `recovery` 时仅运行 `build-recovery` |
+| T-04 | P1 | 待验证 | CI | 已增加 APK/签名/架构门禁（`11fe45d`），待下次构建验证 | `.github/workflows/build-firmware.yml` | 缺少关键配置时构建失败 |
 | T-05 | P1 | 待办 | 文档 | 说明 APK 软件源边界：官方 `aarch64_generic` feed 只适用于用户态包，自定义内核的 `kmod-*` 需本地 `.apk` 安装 | `README.md`、`docs/build.md` | 用户在 LuCI「软件」页不会误装不兼容内核模块 |
 | T-06 | P1 | 待办 | 文档 | 说明 Recovery 的 APK 安装在 RAM 根，重启后失效，仅作救援临时工具使用 | `README.md`、`docs/build.md` | Recovery 使用说明中包含该限制 |
 | T-07 | P2 | 待办 | 性能 | CPU 调频默认未启用，需在真机查看 `scaling_available_governors` 与当前 governor 后决定是否默认开启 | `packages/udx-device/files/etc/config/udx-hardware`（`enabled '0'`）、`config-7.4` | 明确默认调频策略或记录不启用理由 |
 | T-08 | P2 | 待办 | 蜂窝 | `udx-cellulard` 单 AT 通道 200ms worker 轮询，遥测与交互命令串行；评估事件唤醒与低优先级遥测避让 | `packages/udx-cellular/src/native/service.c`、`telemetry.c` | 高负载遥测下交互 AT 延迟稳定、无通道 poison 增多 |
-| T-09 | P2 | 待办 | 首页 | 剩余定时器（modem 4s、hnat/router3d 5s、fit 3s、播报 sample 2s）统一 `document.hidden` 门控或合并请求 | `packages/luci-app-udx-home/root/www/luci-static/resources/mwrt-home.js` | 后台标签页无高频轮询；前台数据刷新不受影响 |
+| T-09 | P2 | 待办 | 首页 | fit 布局定时器已加 `document.hidden` 门控（`11fe45d`）；modem 4s、hnat/router3d 5s、播报 sample 2s 仍可合并/降频 | `packages/luci-app-udx-home/root/www/luci-static/resources/mwrt-home.js` | 后台标签页无高频轮询；前台数据刷新不受影响 |
 | T-10 | P2 | 待办 | 流量统计 | `udx-netusage` 每 5 分钟写 `/etc/udx-netusage/state.json`（flash 层），评估写入频率与磨损，必要时改按变更或小时落盘 | `packages/luci-app-udx-home/root/usr/libexec/udx-netusage` | 不影响跨重启统计，减少 flash 写入 |
-| T-11 | P2 | 待办 | 语音 | 复核 `voice_media.c` 中 SSL 读写是否跨线程共用同一 `SSL *`，必要时补互斥或改单线程写队列 | `packages/udx-cellular/src/native/voice_media.c` | 通话/媒体桥并发场景无 SSL 状态破坏 |
+| T-11 | P2 | 待验证 | 语音 | `voice_media.c` 的 `client_cb` 已将 `out_flush` 纳入 `tx_lock`，与抓取线程串行写 `SSL *`（`11fe45d`）；待 WSS 并发场景验证 | `packages/udx-cellular/src/native/voice_media.c` | 通话/媒体桥并发场景无 SSL 状态破坏 |
 | T-12 | P2 | 待办 | 真机回归 | Main/Recovery 启动、CPNV/HALO/NV、双栈、AT/短信/通话、USB3 LPM、试启动看门狗回退 | 全链路 | Main → Recovery → Main 与刷机流程验收通过 |
 | T-13 | P2 | 待验证 | USB 角色 | `003-sy108-usb-fixed-role.patch`、`900-usb-host.patch` 与 `593a92e`/`cfc64df`/`61a00a4` 切换优化已落地，仍需真机验证固定角色及 LuCI/CLI 手动后台切换与回退 | `patches-7.4/003-*`、`patches-7.4-host/900-*`、`packages/udx-usbmode`、`packages/luci-app-sy108-usbmode` | device 内核 DTB 固定 peripheral，host 内核固定 host；LuCI「系统 → USB 模式」与 `switch host` 均立即返回且后台切完重启；sysupgrade 后切 host 再切回不会写回旧内核；`status` 正确反映后台状态 |
 | T-14 | P2 | 待办 | 网络/软件源 | 真机验证 `ipv6ra` RS 心跳/失败升级链与 LuCI APK 软件源更新/本地 `.apk` 上传 | `packages/udx-runtime/files/usr/sbin/ipv6ra`、`080-sy108-apk-feeds.patch` | IPv6 断链可自动恢复；`apk update` 与安装测试通过 |
