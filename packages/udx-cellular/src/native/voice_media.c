@@ -1648,11 +1648,15 @@ static void client_cb(struct uloop_fd *fd, unsigned events)
 		if (!tls_handshake(cl) || cl->tls_state != TLS_ACTIVE)
 			return;
 	}
-	if ((events & ULOOP_WRITE) || cl->outlen > cl->outoff) {
-		if (!out_flush(cl)) {
-			client_close(cl, "flush-fail");
-			return;
-		}
+	/* Serialise SSL_write with the capture thread's out_push/out_flush:
+	 * OpenSSL does not allow two concurrent writers on the same SSL object. */
+	pthread_mutex_lock(&tx_lock);
+	bool flush_failed = ((events & ULOOP_WRITE) || cl->outlen > cl->outoff) &&
+			    !out_flush(cl);
+	pthread_mutex_unlock(&tx_lock);
+	if (flush_failed) {
+		client_close(cl, "flush-fail");
+		return;
 	}
 	if (cl->closing)
 		return;

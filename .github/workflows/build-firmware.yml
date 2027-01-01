@@ -100,7 +100,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [main, recovery]
+        # workflow_dispatch can build a single profile for fast iteration;
+        # push/tag builds always produce the full main + recovery pair.
+        profile: >-
+          ${{ fromJSON(
+            github.event_name == 'workflow_dispatch' && inputs.profile == 'main' && '["main"]' ||
+            github.event_name == 'workflow_dispatch' && inputs.profile == 'recovery' && '["recovery"]' ||
+            '["main","recovery"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -287,6 +293,22 @@ jobs:
           done < "$src"
           exit $fail
 
+      - name: Verify APK package manager and feed architecture
+        run: |
+          cfg="artifact/${{ matrix.profile }}/openwrt.config"
+          [ -f "$cfg" ] || { echo "::error::$cfg missing"; exit 1; }
+          fail=0
+          for sym in CONFIG_USE_APK=y CONFIG_SIGNED_PACKAGES=y CONFIG_PER_FEED_REPO=y \
+                     CONFIG_PACKAGE_apk-mbedtls=y CONFIG_PACKAGE_luci-app-package-manager=y \
+                     CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn=y \
+                     'CONFIG_TARGET_ARCH_PACKAGES="aarch64_generic"'; do
+            grep -qx "$sym" "$cfg" || {
+              echo "::error::$sym missing from built config"
+              fail=1
+            }
+          done
+          exit $fail
+
       # 002-sy108-usb3-lpm-disable.patch has to reach the compiled DTB, and a
       # stale build tree or a cached kernel drops it silently - the image still
       # boots and still trains SuperSpeed, only the link keeps falling into
@@ -320,18 +342,10 @@ jobs:
               exit 1
             fi
           done
-          # Derive the expected role from the tree instead of hard-coding it per
-          # branch, so this same workflow file stays valid on both lines:
-          #   recovery   -> always the shared-dtsi default (wired NCM port)
-          #   main       -> host when 900-usb-host.patch is present, otherwise
-          #                 the plain mainline gadget role
-          # Hard-coding "main => host" would fail on the mainline branch, which
-          # deliberately does not carry the Wi-Fi changes.
+          # Device and recovery kernels are fixed to peripheral by 003-sy108-usb-fixed-role;
+          # the host kernel is built separately by `firmware.py host --kernel-only` and
+          # verified by dt-role.py --expect host above.
           want=peripheral
-          if [ "${{ matrix.profile }}" = "main" ] && \
-             [ -f integration/openwrt/target/linux/sprd/patches-7.4/900-usb-host.patch ]; then
-            want=host
-          fi
           # Parse the FDT instead of grepping for the bare string. The parser
           # names the node that carries dr_mode, and it also proves the packaged
           # board.dtb belongs to this profile by checking /chosen boot-target.

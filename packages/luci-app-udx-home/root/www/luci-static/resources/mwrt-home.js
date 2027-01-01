@@ -138,7 +138,7 @@ const sw=document.getElementById('fan-slider-wrap');if(sw&&mode!=='无极'){sw.s
    var g=document.querySelector('#P .gauges');if(g)ro.observe(g);
   }
   if(window.MutationObserver)new MutationObserver(sched).observe(document.documentElement,{attributes:true,attributeFilter:['class']});
-  setInterval(sched,3000);
+  setInterval(function(){if(!document.hidden)sched();},3000);
  }
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
  window.MRT_FIT={run:fit,solo:setSolo};
