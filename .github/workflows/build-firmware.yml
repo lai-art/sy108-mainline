@@ -132,6 +132,7 @@ jobs:
             sy108-downloads-
 
       - name: Cache build tree and downloads
+        id: tree-cache
         uses: actions/cache@v5
         with:
           path: |
@@ -158,13 +159,18 @@ jobs:
       # the toolchain cache (actions/cache skips saving on failure) and the
       # next run spent ~25 minutes rebuilding gcc/binutils/musl again.
       - name: Restore toolchain cache
+        id: restore-toolchain
+        # Only use as fallback when full build-tree cache missed; never overlay
+        # a different run's toolchain onto an already-cached build tree.
+        if: steps.tree-cache.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v5
         with:
           path: |
             out/openwrt-build/staging_dir/toolchain-*
             out/openwrt-build/build_dir/toolchain-*
-          key: toolchain-sy108-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          key: toolchain-sy108-v1-${{ matrix.profile }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
+            toolchain-sy108-v1-${{ matrix.profile }}-
             toolchain-sy108-v1-
 
       - name: Drop cached kernel when target patches change
@@ -231,14 +237,27 @@ jobs:
           set -o pipefail
           python3 tools/build/firmware.py ${{ matrix.profile }} --jobs 4 2>&1 | tee build-${{ matrix.profile }}.log
 
-      - name: Save toolchain cache (even on build failure)
+      - name: Check toolchain present for cache save
+        id: tc-built
         if: always()
+        run: |
+          # Avoid saving an empty/partial directory tree when bootstrap failed
+          # before any cross toolchain was produced.
+          if compgen -G "out/openwrt-build/staging_dir/toolchain-*/bin/*gcc" > /dev/null; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save toolchain cache (even on build failure)
+        # Per-profile key avoids main/recovery racing on the same cache key.
+        if: always() && steps.tc-built.outputs.ok == 'true'
         uses: actions/cache/save@v5
         with:
           path: |
             out/openwrt-build/staging_dir/toolchain-*
             out/openwrt-build/build_dir/toolchain-*
-          key: toolchain-sy108-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          key: toolchain-sy108-v1-${{ matrix.profile }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       # The dual-role image is only useful if the host kernel actually got
       # built, carries the Wi-Fi stack and fits the boot volume; all three have

@@ -14,11 +14,17 @@ from workspace import PROJECT, OPENWRT, LINUX, IMAGE, docker, run
 
 
 def checkout(url, commit, destination):
-    if destination.exists():
+    if destination.exists() and (destination / '.git').exists():
         subprocess.run(['git', '-C', str(destination), 'cat-file', '-e', commit + '^{commit}'], check=True)
         return
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(['git', 'init', str(destination)], check=True)
+    # Partial cache restores (e.g. toolchain-only fallback extracting
+    # out/openwrt-build/staging_dir/toolchain-*) pre-create destination as a
+    # plain directory without .git. Running git -C there walks up to the
+    # outer sy108-mainline .git and fails cat-file on the OpenWrt commit.
+    # Initialise in place so restored toolchain dirs are kept (they are
+    # untracked and untouched by git checkout).
+    destination.mkdir(parents=True, exist_ok=True)
+    subprocess.run(['git', '-C', str(destination), 'init'], check=True)
     subprocess.run(['git', '-C', str(destination), 'remote', 'add', 'origin', url], check=True)
     subprocess.run(['git', '-C', str(destination), 'fetch', '--depth=1', '--no-tags', 'origin', commit], check=True)
     subprocess.run(['git', '-C', str(destination), 'checkout', '--detach', commit], check=True)
