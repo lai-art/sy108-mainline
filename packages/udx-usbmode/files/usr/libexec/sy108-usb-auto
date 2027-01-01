@@ -28,7 +28,12 @@ MARK=/etc/sy108-usb-mode
 MODESW=/usr/libexec/sy108-usbmode
 LOCK=/var/lock/sy108-usb-auto.lock
 
+# Diagnostics must survive the role-switch reboot, but must not grow without
+# bound on the flash overlay: rotate at 32 KiB like ipv6ra.log.
 log() {
+	local sz
+	sz=$(wc -c < "$LOG" 2>/dev/null) || sz=0
+	[ "$sz" -gt 32768 ] 2>/dev/null && mv -f "$LOG" "$LOG.1" 2>/dev/null
 	printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"
 }
 
@@ -37,7 +42,13 @@ get() {
 }
 
 n_counter() {
-	[ -f "$1" ] && cat "$1" || echo 0
+	local v
+	if [ -f "$1" ]; then
+		v=$(cat "$1" 2>/dev/null)
+	else
+		v=0
+	fi
+	case "$v" in ''|*[!0-9]*) echo 0 ;; *) echo "$v" ;; esac
 }
 
 mode_now() {
@@ -141,15 +152,16 @@ host)
 	"$MODESW" set device >>"$LOG" 2>&1
 	;;
 device)
+	watch=${SY108_USB_DEVICE_WATCH:-44}
 	st=""
 	i=0
-	while [ "$i" -lt 22 ]; do
+	while [ "$i" -lt "$watch" ]; do
 		st=$(cat /sys/class/udc/*/state 2>/dev/null | head -1)
 		[ "$st" = "configured" ] && break
 		sleep 2
-		i=$((i + 1))
+		i=$((i + 2))
 	done
-	log "probe-device udc=${st:-none} waited=$((i * 2))s up=$(uptime_s)s"
+	log "probe-device udc=${st:-none} waited=${i}s up=$(uptime_s)s"
 	if [ "$st" = "configured" ]; then
 		[ "$(n_counter "$COUNT")" -gt 0 ] && echo 0 > "$COUNT"
 		log "device: host enumerated the gadget, stay device"

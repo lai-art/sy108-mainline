@@ -44,36 +44,62 @@ k_ok() {
 	[ "$(dd if="$DIR/$1.kernel" bs=4 count=1 2>/dev/null)" = "DHTB" ] || return 1
 }
 
-# The device kernel is never shipped in the image: the boot volume already
-# holds exactly the right bytes for the kernel that is running right now, so
-# dumping it once is both smaller and guaranteed to match this flash layout.
+# Full-content comparison; falls back to a digest or size when cmp is absent.
+same_file() {
+	if command -v cmp >/dev/null 2>&1; then
+		cmp -s "$1" "$2"
+		return
+	fi
+	if command -v sha256sum >/dev/null 2>&1; then
+		[ "$(sha256sum "$1" | cut -d' ' -f1)" = "$(sha256sum "$2" | cut -d' ' -f1)" ]
+		return
+	fi
+	[ "$(wc -c < "$1")" = "$(wc -c < "$2")" ]
+}
+
+# The device kernel is never shipped in the image: dump the currently running
+# boot volume on demand. Always compare with the boot volume instead of trusting
+# an existing file, because sysupgrade restores the whole /etc overlay and can
+# bring back a device.kernel from the previous firmware revision.
 ensure_device() {
-	[ -s "$DIR/device.kernel" ] && return 0
 	[ "$(mode_now)" = "device" ] ||
 		die "device.kernel missing while running host; reflash a device image first"
-	local vol
+	local vol tmp
 	vol=$(vol_dev "$BOOT_NAME") || die "boot volume not found"
 	mkdir -p "$DIR"
-	cat "$vol" > "$DIR/device.kernel" || die "could not dump the running kernel"
+	if [ -s "$DIR/device.kernel" ] && same_file "$vol" "$DIR/device.kernel"; then
+		return 0
+	fi
+	tmp="$DIR/device.kernel.tmp"
+	cat "$vol" > "$tmp" || { rm -f "$tmp"; die "could not dump the running kernel"; }
+	same_file "$vol" "$tmp" || { rm -f "$tmp"; die "dumped device kernel readback mismatch"; }
+	mv -f "$tmp" "$DIR/device.kernel" || { rm -f "$tmp"; die "could not install device kernel"; }
 }
 
 write_kernel() {
-	local want=$1 vol size head other
+	local want=$1 vol size other
 	vol=$(vol_dev "$BOOT_NAME") || die "boot volume not found"
 	size=$(wc -c < "$DIR/$want.kernel")
+	# Avoid a needless UBI erase cycle when the boot volume already holds this
+	# image (e.g. stale mode marker after a reboot or a repeated 'set' call).
+	if same_file "$vol" "$DIR/$want.kernel"; then
+		printf '%s\n' "$want" > "$MARK"
+		sync
+		return 0
+	fi
 	ubiupdatevol "$vol" -s "$size" - < "$DIR/$want.kernel" ||
 		die "writing the $want kernel failed"
-	head=$(dd if="$vol" bs=4 count=1 2>/dev/null)
-	if [ "$head" != "DHTB" ]; then
+	if ! same_file "$vol" "$DIR/$want.kernel"; then
 		# The volume is now unusable; put the other kernel back so the board
 		# still boots to something known.
 		other=device
 		[ "$want" = "device" ] && other=host
 		if k_ok "$other"; then
 			ubiupdatevol "$vol" -s "$(wc -c < "$DIR/$other.kernel")" - < "$DIR/$other.kernel" ||
-				true
+				die "readback failed after writing $want; restoring $other also failed"
 		fi
-		die "readback failed after writing $want (head=$head); restored $other"
+		sync
+		die "readback failed after writing $want; restored $other"
 	fi
 	printf '%s\n' "$want" > "$MARK"
 	sync
@@ -86,13 +112,21 @@ status)
 	k_ok host && h=yes
 	k_ok device && d=yes
 	boot=$(vol_dev "$BOOT_NAME") || boot=none
+	bk=unknown
+	if [ "$boot" != none ]; then
+		if same_file "$boot" "$DIR/host.kernel"; then
+			bk=host
+		elif same_file "$boot" "$DIR/device.kernel"; then
+			bk=device
+		fi
+	fi
 	# running = 现在这个内核跑的是什么角色。device 内核会注册 UDC，
 	# host 内核没有 UDC（DTB 里 dr_mode=host），所以按 UDC 在不在判最准，
 	# 比读标记靠谱（标记是「下次开机要进哪个」，不是「现在在哪个」）。
 	run=host
 	[ -e /sys/class/udc/29100000.usb ] && run=device
-	printf 'mode=%s\nrunning=%s\nhost_ready=%s\ndevice_ready=%s\nhost_size=%s\ndevice_size=%s\nboot=%s\nauto=%s\ntrigger=%s\n' \
-		"$(mode_now)" "$run" "$h" "$d" "$(k_size host)" "$(k_size device)" "$boot" \
+	printf 'mode=%s\nrunning=%s\nboot_kernel=%s\nhost_ready=%s\ndevice_ready=%s\nhost_size=%s\ndevice_size=%s\nboot=%s\nauto=%s\ntrigger=%s\n' \
+		"$(mode_now)" "$run" "$bk" "$h" "$d" "$(k_size host)" "$(k_size device)" "$boot" \
 		"$(uci -q get sy108_usbmode.state.auto 2>/dev/null)" \
 		"$(uci -q get sy108_usbmode.state.trigger 2>/dev/null)"
 	;;
