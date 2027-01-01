@@ -1483,9 +1483,6 @@ msgid "This is not a speed test: it keeps using data on purpose"
 msgstr "这不是测速：它的目的就是把流量用掉"
 
 msgid "This page has moved to \"Mobile network\"."
-msgstr "本页已迁移到「数据看板」。"
-
-msgid "This page has moved to \"Mobile network\"."
 msgstr "该页面已迁移到「移动网络」。"
 
 msgid "This uses mobile data on purpose: up to"
@@ -2037,3 +2034,69 @@ msgstr "接听"
 msgid "Hang up"
 msgstr "挂断"
 
+
+msgid "Push / Webhook notifications"
+msgstr "推送 / Webhook 通知"
+
+msgid "Independent of SMTP mail. Incoming calls and new SMS are pushed by udx-mail-notify to Bark, Server酱, PushDeer, PushPlus, ntfy or a custom Webhook; changes apply on the next poll without restarting. Event switches share Notify on incoming call / Notify on new SMS above."
+msgstr "独立于 SMTP 邮件。来电与新短信由 udx-mail-notify 推送到 Bark、Server酱、PushDeer、PushPlus、ntfy 或自定义 Webhook；保存后下一轮自动生效，无需重启。事件开关与上方“来电通知 / 新短信通知”共用。"
+
+msgid "Enable push / webhook notification"
+msgstr "启用推送 / Webhook 通知"
+
+msgid "Push provider"
+msgstr "推送渠道"
+
+msgid "Server酱 (ServerChan)"
+msgstr "Server酱 (ServerChan)"
+
+msgid "Custom Webhook"
+msgstr "自定义 Webhook"
+
+msgid "Credential (Device Key / SendKey / pushkey / token)"
+msgstr "凭证（Device Key / SendKey / pushkey / token）"
+
+msgid "Not needed for ntfy and custom Webhook. Stored in /etc/config/udx-mail."
+msgstr "ntfy 与自定义 Webhook 无需填写。保存在 /etc/config/udx-mail。"
+
+msgid "Topic / Bark group (optional, or required for ntfy)"
+msgstr "Topic / Bark 分组（可选；ntfy 必填）"
+
+msgid "For ntfy this is the topic name (e.g. sy108-sms); for Bark it is an optional group."
+msgstr "ntfy 时填写主题名（如 sy108-sms）；Bark 时可作为可选分组。"
+
+msgid "Server / Webhook URL (leave blank for provider default)"
+msgstr "服务 / Webhook 地址（留空使用默认地址）"
+
+msgid "Custom Webhook must be a full http:// or https:// URL."
+msgstr "自定义 Webhook 必须填写完整的 http:// 或 https:// 地址。"
+
+msgid "Title template (optional)"
+msgstr "标题模板（可选）"
+
+msgid "Placeholders: {title} {body} or {{title}} {{body}}."
+msgstr "占位符：{title} {body} 或 {{title}} {{body}}。"
+
+msgid "Body template (optional)"
+msgstr "正文模板（可选）"
+
+msgid "Leave blank to use the default message text."
+msgstr "留空使用默认消息内容。"
+
+msgid "Extra HTTP headers for Webhook (one Key: Value per line)"
+msgstr "Webhook 附加 HTTP 请求头（每行一个 Key: Value）"
+
+msgid "Only used by Custom Webhook."
+msgstr "仅用于自定义 Webhook。"
+
+msgid "HMAC-SHA256 secret (optional)"
+msgstr "HMAC-SHA256 密钥（可选）"
+
+msgid "Custom Webhook adds X-Webhook-Signature with the hex HMAC-SHA256 of the JSON body."
+msgstr "自定义 Webhook 会附带 X-Webhook-Signature（JSON 正文的 HMAC-SHA256 十六进制值）。"
+
+msgid "Notification service enabled and started."
+msgstr "通知服务已启用并启动。"
+
+msgid "Enable and start notification service"
+msgstr "启用并启动通知服务"

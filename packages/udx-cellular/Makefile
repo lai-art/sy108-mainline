@@ -35,5 +35,7 @@ define Package/udx-cellular/install
 	$(CP) $(PKG_BUILD_DIR)/packages/udx-cellular/files/. $(1)/
 	$(INSTALL_DIR) $(1)/usr/sbin $(1)/usr/libexec
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/bin/udx-cellulard $(PKG_BUILD_DIR)/bin/udx-cellular-control $(PKG_BUILD_DIR)/bin/udx-system-quiesce $(1)/usr/sbin/
+	$(INSTALL_DIR) $(1)/etc/rc.d
+	ln -sf ../init.d/udx-mail-notify $(1)/etc/rc.d/S97udx-mail-notify
 endef
 $(eval $(call BuildPackage,udx-cellular))

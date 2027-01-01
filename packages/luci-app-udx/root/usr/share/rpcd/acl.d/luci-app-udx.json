@@ -128,10 +128,18 @@
      "stop"
     ]
    },
-   "uci": [
-    "udx-usb",
-    "udx-mail"
-   ]
-  }
+    "uci": [
+     "udx-usb",
+     "udx-mail"
+    ],
+    "file": {
+     "/etc/init.d/udx-mail-notify enable": [
+      "exec"
+     ],
+     "/etc/init.d/udx-mail-notify start": [
+      "exec"
+     ]
+    }
+   }
  }
 }

@@ -22,10 +22,22 @@ UCI /etc/config/udx-mail:
   config events 'events'
       option voice     '1'
       option sms       '1'
+  config push 'push'
+      option enabled   '0'
+      option provider  'bark'       # bark | serverchan | pushdeer | pushplus | ntfy | webhook
+      option server_url ''          # 可空用默认服务；webhook 必填完整 URL
+      option credential ''          # Bark key / SendKey / pushkey / token
+      option topic     ''           # ntfy topic 或 Bark group
+      option title_template ''
+      option body_template ''       # 支持 {title} {body} {{title}} {{body}} {{content}}
+      option headers   ''           # 自定义 webhook 额外头（每行 Key: Value）
+      option secret    ''           # HMAC-SHA256 签名，写入 X-Webhook-Signature
 """
 
 import binascii
 import ctypes
+import hashlib
+import hmac
 import json
 import os
 import smtplib
@@ -33,6 +45,9 @@ import ssl
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from email.header import Header
 from email.mime.text import MIMEText
 from email.utils import formataddr, formatdate
@@ -115,6 +130,11 @@ def log(msg):
     print('[%s] %s' % (LOG_TAG, msg), flush=True)
 
 
+CFG_FILE = '/etc/config/udx-mail'
+_cfg_cache = None
+_cfg_stamp = None
+
+
 def uci_get(key, default=''):
     try:
         out = subprocess.run(['uci', '-q', 'get', key],
@@ -126,18 +146,67 @@ def uci_get(key, default=''):
 
 
 def load_cfg():
-    return {
-        'enabled': uci_get('udx-mail.main.enabled', '0') == '1',
-        'host': uci_get('udx-mail.main.host'),
-        'port': int(uci_get('udx-mail.main.port', '465') or 465),
-        'secure': uci_get('udx-mail.main.secure', 'ssl'),
-        'user': uci_get('udx-mail.main.user'),
-        'password': uci_get('udx-mail.main.password'),
-        'from': uci_get('udx-mail.main.from'),
-        'to': uci_get('udx-mail.main.to'),
-        'voice': uci_get('udx-mail.events.voice', '1') == '1',
-        'sms': uci_get('udx-mail.events.sms', '1') == '1',
+    """读取 udx-mail 配置；按 mtime/size 缓存，避免每秒 spawn 十余个 uci 子进程。"""
+    global _cfg_cache, _cfg_stamp
+    try:
+        st = os.stat(CFG_FILE)
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        stamp = None
+    if _cfg_cache is not None and stamp is not None and stamp == _cfg_stamp:
+        return _cfg_cache
+
+    opts = {}
+    try:
+        out = subprocess.run(['uci', '-q', 'show', 'udx-mail'],
+                             capture_output=True, text=True, timeout=5)
+        for line in out.stdout.splitlines():
+            if '=' not in line or not line.startswith('udx-mail.'):
+                continue
+            key, val = line.split('=', 1)
+            parts = key.split('.', 2)
+            if len(parts) != 3:
+                continue
+            val = val.strip()
+            if len(val) >= 2 and val[0] == "'" and val[-1] == "'":
+                val = val[1:-1].replace("'\\''", "'")
+            opts[parts[1] + '.' + parts[2]] = val
+    except Exception as e:
+        log('读取配置失败: %s' % e)
+
+    def g(sec, opt, default=''):
+        v = opts.get(sec + '.' + opt, default)
+        return v if v != '' else default
+
+    try:
+        port = int(g('main', 'port', '465'))
+    except ValueError:
+        port = 465
+
+    cfg = {
+        'enabled': g('main', 'enabled', '0') == '1',
+        'host': g('main', 'host'),
+        'port': port,
+        'secure': g('main', 'secure', 'ssl'),
+        'user': g('main', 'user'),
+        'password': g('main', 'password'),
+        'from': g('main', 'from'),
+        'to': g('main', 'to'),
+        'voice': g('events', 'voice', '1') == '1',
+        'sms': g('events', 'sms', '1') == '1',
+        'push_enabled': g('push', 'enabled', '0') == '1',
+        'push_provider': g('push', 'provider', 'bark'),
+        'push_url': g('push', 'server_url'),
+        'push_credential': g('push', 'credential'),
+        'push_topic': g('push', 'topic'),
+        'push_title_tpl': g('push', 'title_template'),
+        'push_body_tpl': g('push', 'body_template'),
+        'push_headers': g('push', 'headers'),
+        'push_secret': g('push', 'secret'),
     }
+    _cfg_cache = cfg
+    _cfg_stamp = stamp
+    return cfg
 
 
 def send_mail(cfg, subject, body):
@@ -175,6 +244,109 @@ def send_mail(cfg, subject, body):
     except Exception as e:
         log('发送失败: %s' % e)
         return False
+
+
+def _tpl(tpl, title, body):
+    if not tpl:
+        return ''
+    out = tpl
+    for k, v in (('{{title}}', title), ('{{body}}', body), ('{{content}}', body),
+                 ('{title}', title), ('{body}', body), ('{content}', body)):
+        out = out.replace(k, v)
+    return out
+
+
+def send_push(cfg, subject, body):
+    """按 provider 发送 Webhook/推送；只用标准库 urllib，无额外依赖。"""
+    title = _tpl(cfg['push_title_tpl'], subject, body) or subject
+    content = _tpl(cfg['push_body_tpl'], subject, body) or body
+    provider = (cfg['push_provider'] or 'webhook').lower()
+    url = cfg['push_url'].strip()
+    cred = cfg['push_credential'].strip()
+    topic = cfg['push_topic'].strip()
+    headers = {'User-Agent': 'sy108-push/1.0'}
+    data = None
+
+    if provider == 'bark':
+        url = url or 'https://api.day.app/push'
+        payload = {'title': title, 'body': content}
+        if cred:
+            payload['device_key'] = cred
+        if topic:
+            payload['group'] = topic
+        data = json.dumps(payload).encode('utf-8')
+        headers['Content-Type'] = 'application/json'
+    elif provider == 'serverchan':
+        if not url:
+            if not cred:
+                log('Server酱未填写 SendKey')
+                return False
+            url = 'https://sctapi.ftqq.com/%s.send' % urllib.parse.quote(cred)
+        data = urllib.parse.urlencode({'title': title, 'desp': content}).encode('utf-8')
+        headers['Content-Type'] = 'application/x-www-form-urlencoded'
+    elif provider == 'pushdeer':
+        url = url or 'https://api2.pushdeer.com/message/push'
+        if not cred:
+            log('PushDeer 未填写 pushkey')
+            return False
+        data = urllib.parse.urlencode(
+            {'pushkey': cred, 'title': title, 'desp': content, 'type': 'text'}).encode('utf-8')
+        headers['Content-Type'] = 'application/x-www-form-urlencoded'
+    elif provider == 'pushplus':
+        url = url or 'https://www.pushplus.plus/send'
+        if not cred:
+            log('PushPlus 未填写 token')
+            return False
+        data = json.dumps({'token': cred, 'title': title, 'content': content}).encode('utf-8')
+        headers['Content-Type'] = 'application/json'
+    elif provider == 'ntfy':
+        if not url:
+            if not topic:
+                log('ntfy 未填写 topic')
+                return False
+            url = 'https://ntfy.sh/%s' % urllib.parse.quote(topic)
+        data = content.encode('utf-8')
+        headers['Content-Type'] = 'text/plain; charset=utf-8'
+        # HTTP 头只允许 ASCII；中文标题走 RFC 2047 encoded-word
+        headers['Title'] = Header(title, 'utf-8').encode()
+    else:  # webhook
+        if not url.startswith('http://') and not url.startswith('https://'):
+            log('Webhook URL 未配置或协议非法')
+            return False
+        for line in (cfg['push_headers'] or '').splitlines():
+            if ':' not in line:
+                continue
+            k, v = line.split(':', 1)
+            k = k.strip()
+            if k and k.lower() != 'user-agent':
+                headers[k] = v.strip()
+        data = json.dumps({'title': title, 'body': content, 'content': content,
+                           'text': content, 'timestamp': int(time.time())}).encode('utf-8')
+        headers.setdefault('Content-Type', 'application/json')
+        if cfg['push_secret']:
+            headers['X-Webhook-Signature'] = hmac.new(
+                cfg['push_secret'].encode('utf-8'), data, hashlib.sha256).hexdigest()
+
+    req = urllib.request.Request(url, data=data, headers=headers, method='POST')
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            code = getattr(resp, 'status', 200)
+            resp.read(4096)
+        if 200 <= code < 300:
+            log('推送成功 (%s): %s' % (provider, title[:60]))
+            return True
+        log('推送返回非 2xx (%s): HTTP %s' % (provider, code))
+        return False
+    except Exception as e:
+        log('推送失败 (%s): %s' % (provider, e))
+        return False
+
+
+def notify_event(cfg, subject, body):
+    if cfg['enabled']:
+        send_mail(cfg, subject, body)
+    if cfg['push_enabled']:
+        send_push(cfg, subject, body)
 
 
 def read_state():
@@ -232,8 +404,8 @@ def fmt_voice(num, direction):
 def main():
     log('启动')
     cfg = load_cfg()
-    if not cfg['enabled']:
-        log('udx-mail.main.enabled=0，待配置后重启生效')
+    if not cfg['enabled'] and not cfg['push_enabled']:
+        log('邮件与推送均未启用，等待配置（下一轮自动读取）')
     st = read_state()
     # 首次运行只记录基线，不回灌历史短信
     st.setdefault('sms_id', None)
@@ -249,20 +421,38 @@ def main():
             st['sms_id'] = sid
             write_state(st)
             log('短信基线 id=%s' % sid[:12])
+    was_active = bool(cfg['enabled'] or cfg['push_enabled'])
 
     while True:
         now = time.time()
-        cfg = load_cfg()  # 支持 uci commit 后无需重启
+        cfg = load_cfg()  # 配置未变化时走内存缓存，不 spawn 子进程
+        active = bool(cfg['enabled'] or cfg['push_enabled'])
+        if not active:
+            # 未启用时不做 ubus / 短信扫描，进程可默认常驻而几乎零负载
+            was_active = False
+            time.sleep(5)
+            continue
+        if not was_active:
+            # 从停用切到启用：重设基线，避免把停用期间积压的历史当成新事件轰炸
+            sid, _ = newest_sms()
+            st['sms_id'] = sid
+            v = voice_status()
+            st['voice_state'] = v.get('state') or 'idle'
+            last_voice = now
+            last_sms = now
+            write_state(st)
+            was_active = True
+            log('通知已启用，已重设事件基线')
 
         if now - last_voice >= VOICE_INTERVAL:
             last_voice = now
             v = voice_status()
             state = v.get('state') or 'idle'
             prev = st.get('voice_state') or 'idle'
-            if cfg['enabled'] and cfg['voice'] and state == 'incoming' and prev != 'incoming':
+            if cfg['voice'] and state == 'incoming' and prev != 'incoming':
                 num = decrypt_number(v.get('number'))
-                send_mail(cfg, '【SY108】来电 %s' % (num or ''),
-                          fmt_voice(v.get('number'), v.get('direction') or 'in'))
+                notify_event(cfg, '【SY108】来电 %s' % (num or ''),
+                             fmt_voice(v.get('number'), v.get('direction') or 'in'))
             if state != prev:
                 st['voice_state'] = state
                 write_state(st)
@@ -273,12 +463,12 @@ def main():
             if sid and sid != st.get('sms_id'):
                 st['sms_id'] = sid
                 write_state(st)
-                if cfg['enabled'] and cfg['sms'] and rec:
+                if cfg['sms'] and rec:
                     body = '发送方: %s\n时间: %s\n\n%s' % (
                         rec.get('sender') or rec.get('peer') or '(未知)',
                         rec.get('timestamp') or '', rec.get('text') or '')
-                    send_mail(cfg, '【SY108】新短信 %s' % (rec.get('peer') or ''),
-                              body)
+                    notify_event(cfg, '【SY108】新短信 %s' % (rec.get('peer') or rec.get('sender') or ''),
+                                 body)
 
         time.sleep(1)
 

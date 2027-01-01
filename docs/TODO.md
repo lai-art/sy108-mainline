@@ -22,7 +22,7 @@
 
 | ID | 优先级 | 状态 | 模块 | 问题 / 目标 | 定位与依据 | 验收方式 |
 |---|---|---|---|---|---|---|
-| T-01 | P0 | 待确认 | 构建 | Linux 7.4 与平台驱动编译验证；当前 GitHub Actions 运行 `53104839119` 仍在编译 | `https://github.com/lai-art/sy108-mainline/actions/runs/53104839119` | `build-main` 与 `build-recovery` 均成功并产出 `sysupgrade.bin` / `boot.bin` |
+| T-01 | P0 | 待确认 | 构建 | Linux 7.4 编译验证：run `53104839119` 在 `pcie-sprd-orca.c` 因 `dw_pcie_rp.irq_domain` 更名为 `msi_irq_domain` 失败；已在内核提交 `07a8c669` 修复并补工具链缓存（失败后也保存工具链），待重新构建 | `https://github.com/lai-art/sy108-mainline/actions/runs/53104839119` | `build-main` 与 `build-recovery` 均成功并产出 `sysupgrade.bin` / `boot.bin` |
 | T-02 | P0 | 待确认 | 内核配置 | `config-7.4`、`config-7.4-host`、`config-recovery` 从 7.3 沿用，需核对 7.4 新增/删除 Kconfig 符号 | `integration/openwrt/target/linux/sprd/udx710/config-7.4*` | 构建无 `__unmet direct dependencies` / 未知符号告警；关键功能项在 `.config` 中保留 |
 | T-03 | P1 | 待验证 | CI | `workflow_dispatch` 的 `profile` 输入已接入矩阵表达式（`11fe45d`），待验证单剖面运行 | `.github/workflows/build-firmware.yml` | 选择 `main` 时仅运行 `build-main`，选择 `recovery` 时仅运行 `build-recovery` |
 | T-04 | P1 | 待验证 | CI | 已增加 APK/签名/架构门禁（`11fe45d`），待下次构建验证 | `.github/workflows/build-firmware.yml` | 缺少关键配置时构建失败 |
@@ -40,6 +40,11 @@
 | T-16 | P3 | 待办 | README | 已知限制中运营商覆盖、SIM 热插拔、极限吞吐与启动链文档仍为历史描述，后续按实机结果更新 | `README.md`「现状、已知限制与待办」 | 限制条目与当前固件能力一致 |
 | T-17 | P3 | 待办 | 历史文档 | `docs/plans/`、`docs/upstream-issue-usb3-lpm.md`、`docs/verified-changes.md` 已加归档说明；后续可逐步把已实现项从“未决/方案”中标注完成 | `docs/plans/README.md` 等 | 历史文档不再误导当前实现状态 |
 | T-18 | P3 | 待办 | CI 稳定性 | GitHub fork 曾因 Actions 用量被自动禁用；保留非 fork 镜像仓库或父仓库构建预案 | `.github/workflows/build-firmware.yml` | fork 再次被禁用时可快速切换构建通道 |
+| T-19 | P2 | 待办 | 蜂窝扩展 | 对照 OEM Project CPE API 补齐原生 `udx-cellulard` 缺的语音信箱状态（AT+CMGR/CCWA 查询）、呼叫转移/呼叫等待开关、通话音量/静音、网络 NITZ 时间的 UI 展示；不引入 ofono | `docs/oem-analysis.md` §2.2–§2.3 | 每项在 `udx.cellular` 有实现并在真机验证 |
+| T-20 | P2 | 待办 | IPv6 共享 | 借鉴 OEM `ipv6_share` 自愈：补充 `usbmgmt`/`br-usb` IPv6 前缀与 RA 自愈检查（清除冲突别名、确认 USB 侧不劫持默认路由）；与 `95-udx-usb-wan` 和 `ipv6ra` 协同 | `docs/oem-analysis.md` §1.1、`95-udx-usb-wan` | 拔插/重连后客户端 IPv6 默认路由与 NAT 正常 |
+| T-21 | P3 | 待办 | Host Wi-Fi | 评估 host 内核增加 USB Wi-Fi 驱动（rtw88 等）：受 108 LEB（~13.7 MB）boot 预算与固件 blob 约束；注意实测 USB2 host OUT ~17–23 MB/s 硬件瓶颈、xHCI IRQ 绑单核反而更慢、PAMU3 无 Host DMA | `docs/oem-analysis.md` §1.3 | 明确支持清单且 host 内核不超额，吞吐实测达标 |
+| T-22 | P3 | 待办 | 救砖/刷机文档 | 整理原厂 `spd_dump`/`fdl1`/`fdl2`/`custom_exec_no_verify_3f28.bin`/`install.bat` 刷机流程文档（仅用于 BROM 刷机救砖，不进入运行态固件） | `docs/oem-analysis.md` §1.1–§1.2 | 形成安全、有校验的救砖说明 |
+| T-23 | P1 | 待验证 | 推送通知 | 新增 Bark/Server酱/PushDeer/PushPlus/ntfy/Webhook 推送与 HMAC 签名（离线单测已过），默认启动 `udx-mail-notify` 并加 UI 启动按钮；待真机联网验证推送、去重与 ACL | `packages/udx-cellular/files/usr/sbin/udx-mail-notify`、`sms.js`、`luci-app-udx.json` | 开启推送后来电/新短信按通道送达且不重复；关闭时零 `ubus` 轮询 |
 
 ## 登记规则
 

@@ -3,6 +3,7 @@
 'require form';
 'require rpc';
 'require ui';
+'require fs';
 'require poll';
 'require uci';
 'require udx';
@@ -938,6 +939,19 @@ return view.extend({
 				mailInputs.to.value = g('to', '');
 				mailInputs.voice.checked = uci.get('udx-mail', 'events', 'voice') !== '0';
 				mailInputs.sms.checked = uci.get('udx-mail', 'events', 'sms') !== '0';
+				var gp = function(k, d) {
+					var v = uci.get('udx-mail', 'push', k);
+					return (v == null || v === '') ? d : v;
+				};
+				mailInputs.p_enabled.checked = gp('enabled', '0') === '1';
+				mailInputs.p_provider.value = gp('provider', 'bark');
+				mailInputs.p_url.value = gp('server_url', '');
+				mailInputs.p_cred.value = gp('credential', '');
+				mailInputs.p_topic.value = gp('topic', '');
+				mailInputs.p_tt.value = gp('title_template', '');
+				mailInputs.p_bt.value = gp('body_template', '');
+				mailInputs.p_hd.value = gp('headers', '');
+				mailInputs.p_sec.value = gp('secret', '');
 			});
 		}
 
@@ -960,6 +974,18 @@ return view.extend({
 				set('main', 'to', mailInputs.to.value.trim());
 				set('events', 'voice', mailInputs.voice.checked ? '1' : '0');
 				set('events', 'sms', mailInputs.sms.checked ? '1' : '0');
+				if (!uci.get('udx-mail', 'push'))
+					uci.add('udx-mail', 'push', 'push');
+				var sp = function(k, v) { uci.set('udx-mail', 'push', k, v); };
+				sp('enabled', mailInputs.p_enabled.checked ? '1' : '0');
+				sp('provider', mailInputs.p_provider.value);
+				sp('server_url', mailInputs.p_url.value.trim());
+				sp('credential', mailInputs.p_cred.value);
+				sp('topic', mailInputs.p_topic.value.trim());
+				sp('title_template', mailInputs.p_tt.value);
+				sp('body_template', mailInputs.p_bt.value);
+				sp('headers', mailInputs.p_hd.value);
+				sp('secret', mailInputs.p_sec.value);
 				/* 本版 LuCI 的 uci 模块只有 save()/apply()，没有 commit()。
 				 * 这里只需要把改动写进 /etc/config/udx-mail —— 不需要
 				 * apply()，因为 udx-mail-notify 每轮自己 uci get，
@@ -992,6 +1018,53 @@ return view.extend({
 			mailField('to', _('To address'), 'text', _('Separate multiple recipients with commas.')),
 			mailField('voice', _('Notify on incoming call'), 'flag'),
 			mailField('sms', _('Notify on new SMS'), 'flag'),
+			E('div', {style : 'margin-top:12px;display:flex;gap:8px;flex-wrap:wrap'}, [
+				E('button', {
+					class : 'btn cbi-button cbi-button-apply',
+					click : ui.createHandlerFn(this, mailSave)
+				}, [ _('Save') ]),
+				E('button', {
+					class : 'btn cbi-button',
+					click : function() {
+						return fs.exec('/etc/init.d/udx-mail-notify', [ 'enable' ])
+							.then(function() { return fs.exec('/etc/init.d/udx-mail-notify', [ 'start' ]); })
+							.then(function() {
+								ui.addNotification(null, E('p', {}, _('Notification service enabled and started.')), 'info');
+							}).catch(function(e) {
+								ui.addNotification(null, E('p', {}, e && e.message ? e.message : String(e)), 'error');
+							});
+					}
+				}, [ _('Enable and start notification service') ])
+			])
+		]));
+
+		mailBox.appendChild(E('div', {class : 'cbi-section'}, [
+			E('h3', {}, [ _('Push / Webhook notifications') ]),
+			E('div', {class : 'cbi-value-description', style : 'margin-bottom:12px'},
+				[ _('Independent of SMTP mail. Incoming calls and new SMS are pushed by udx-mail-notify to Bark, Server酱, PushDeer, PushPlus, ntfy or a custom Webhook; changes apply on the next poll without restarting. Event switches share Notify on incoming call / Notify on new SMS above.') ]),
+			mailField('p_enabled', _('Enable push / webhook notification'), 'flag'),
+			mailField('p_provider', _('Push provider'), 'select', '', [
+				[ 'bark', 'Bark (iOS)' ],
+				[ 'serverchan', _('Server酱 (ServerChan)') ],
+				[ 'pushdeer', 'PushDeer' ],
+				[ 'pushplus', 'PushPlus' ],
+				[ 'ntfy', 'ntfy' ],
+				[ 'webhook', _('Custom Webhook') ]
+			]),
+			mailField('p_cred', _('Credential (Device Key / SendKey / pushkey / token)'), 'password',
+				_('Not needed for ntfy and custom Webhook. Stored in /etc/config/udx-mail.')),
+			mailField('p_topic', _('Topic / Bark group (optional, or required for ntfy)'), 'text',
+				_('For ntfy this is the topic name (e.g. sy108-sms); for Bark it is an optional group.')),
+			mailField('p_url', _('Server / Webhook URL (leave blank for provider default)'), 'text',
+				_('Custom Webhook must be a full http:// or https:// URL.')),
+			mailField('p_tt', _('Title template (optional)'), 'text',
+				_('Placeholders: {title} {body} or {{title}} {{body}}.')),
+			mailField('p_bt', _('Body template (optional)'), 'text',
+				_('Leave blank to use the default message text.')),
+			mailField('p_hd', _('Extra HTTP headers for Webhook (one Key: Value per line)'), 'text',
+				_('Only used by Custom Webhook.')),
+			mailField('p_sec', _('HMAC-SHA256 secret (optional)'), 'password',
+				_('Custom Webhook adds X-Webhook-Signature with the hex HMAC-SHA256 of the JSON body.')),
 			E('div', {style : 'margin-top:12px'}, [
 				E('button', {
 					class : 'btn cbi-button cbi-button-apply',
@@ -999,6 +1072,7 @@ return view.extend({
 				}, [ _('Save') ])
 			])
 		]));
+
 		mailLoad();
 		embed('mail', '_mail_box', mailBox);
 

@@ -5,6 +5,9 @@
       "file": {
         "/usr/libexec/sy108-usbmode status": [
           "exec"
+        ],
+        "/usr/sbin/udx-usbctl status": [
+          "exec"
         ]
       },
       "ubus": {
@@ -26,7 +29,17 @@
         ],
         "/usr/libexec/sy108-usbmode auto off": [
           "exec"
-        ]
+        ],
+        "/usr/sbin/udx-usbctl switch ncm no-acm": ["exec"],
+        "/usr/sbin/udx-usbctl switch ncm acm": ["exec"],
+        "/usr/sbin/udx-usbctl switch ncm-software no-acm": ["exec"],
+        "/usr/sbin/udx-usbctl switch ncm-software acm": ["exec"],
+        "/usr/sbin/udx-usbctl switch rndis no-acm": ["exec"],
+        "/usr/sbin/udx-usbctl switch rndis acm": ["exec"],
+        "/usr/sbin/udx-usbctl switch rndis-software no-acm": ["exec"],
+        "/usr/sbin/udx-usbctl switch rndis-software acm": ["exec"],
+        "/usr/sbin/udx-usbctl switch ecm no-acm": ["exec"],
+        "/usr/sbin/udx-usbctl switch ecm acm": ["exec"]
       },
       "ubus": {
         "file": [
