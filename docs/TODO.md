@@ -14,6 +14,7 @@
 | `13e3b70` | 修复 `010-kernel-7.4-build.patch` 中 Perl 误展开 `$(` 为 `197609` 导致 `defconfig` 失败的问题 |
 | `a3e6080` | 统一登记待处理问题、补齐内核补丁表与过时文档注释、归档哈希对齐 CI |
 | `593a92e` | 优化 HOST/device 双内核切换：sysupgrade 后刷新 `device.kernel`、全量回读、跳过重复写入、日志轮转与 `boot_kernel` 状态 |
+| `cfc64df` | 改为默认手动切换：`sy108-usbmode switch host\|device` 后台执行并立即返回，状态输出 `switching`/`switch_target`，自动探测改为 `auto on` 可选 |
 
 ## 待处理清单
 
@@ -31,7 +32,7 @@
 | T-10 | P2 | 待办 | 流量统计 | `udx-netusage` 每 5 分钟写 `/etc/udx-netusage/state.json`（flash 层），评估写入频率与磨损，必要时改按变更或小时落盘 | `packages/luci-app-udx-home/root/usr/libexec/udx-netusage` | 不影响跨重启统计，减少 flash 写入 |
 | T-11 | P2 | 待办 | 语音 | 复核 `voice_media.c` 中 SSL 读写是否跨线程共用同一 `SSL *`，必要时补互斥或改单线程写队列 | `packages/udx-cellular/src/native/voice_media.c` | 通话/媒体桥并发场景无 SSL 状态破坏 |
 | T-12 | P2 | 待办 | 真机回归 | Main/Recovery 启动、CPNV/HALO/NV、双栈、AT/短信/通话、USB3 LPM、试启动看门狗回退 | 全链路 | Main → Recovery → Main 与刷机流程验收通过 |
-| T-13 | P2 | 待验证 | USB 角色 | `003-sy108-usb-fixed-role.patch`、`900-usb-host.patch` 与 `593a92e` 切换优化已落地，仍需真机验证固定角色及 `udx-usbmode` 切换/回退 | `patches-7.4/003-*`、`patches-7.4-host/900-*`、`packages/udx-usbmode` | device 内核 DTB 固定 peripheral，host 内核固定 host；sysupgrade 后切 host 再切回不会写回旧内核；切换可恢复 |
+| T-13 | P2 | 待验证 | USB 角色 | `003-sy108-usb-fixed-role.patch`、`900-usb-host.patch` 与 `593a92e`/`cfc64df` 切换优化已落地，仍需真机验证固定角色及手动后台切换/回退 | `patches-7.4/003-*`、`patches-7.4-host/900-*`、`packages/udx-usbmode` | device 内核 DTB 固定 peripheral，host 内核固定 host；`switch host` 立即返回且后台切完重启；sysupgrade 后切 host 再切回不会写回旧内核；`status` 正确反映后台状态 |
 | T-14 | P2 | 待办 | 网络/软件源 | 真机验证 `ipv6ra` RS 心跳/失败升级链与 LuCI APK 软件源更新/本地 `.apk` 上传 | `packages/udx-runtime/files/usr/sbin/ipv6ra`、`080-sy108-apk-feeds.patch` | IPv6 断链可自动恢复；`apk update` 与安装测试通过 |
 | T-15 | P3 | 待办 | 上游同步 | 跟踪 `sy108-uboot-spl`、`lai-art/linux-udx710` 与 OpenWrt 稳定版后续更新 | `manifests/*.json`、`docs/build.md` | 有安全/驱动修复时按基线升级流程合并并整机构建 |
 | T-16 | P3 | 待办 | README | 已知限制中运营商覆盖、SIM 热插拔、极限吞吐与启动链文档仍为历史描述，后续按实机结果更新 | `README.md`「现状、已知限制与待办」 | 限制条目与当前固件能力一致 |
