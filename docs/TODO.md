@@ -21,12 +21,13 @@
 | `c2c70a2` | Bark/Server酱/PushDeer/PushPlus/ntfy/Webhook 多通道推送、LuCI「USB 模式」Gadget profile 面板、原厂三文件逆向报告 `docs/oem-analysis.md` |
 | `0d44fa5` | 修复语音栈出厂自举断链：新增 `/usr/libexec/udx-voice-fw` 从 `nr_agdsp` 剥 512B DHTB 头提取 5MiB 载荷到 tmpfs，并在 `/vendor/firmware` 补齐 `agdsp` 与三个 VBC profile（原 `/lib/firmware`）链接，开机非运行态自动启动 AGDSP |
 | `e020abe` | Main 内置 `kmod-zram` 与 `zram-swap`（默认约 99 MiB、lzo、不读写闪存），显式固定依赖的 BusyBox 交换选项 |
+| CI `53113749466` | OpenWrt v25.12.7 + Linux v7.4（含内核 `07a8c669` 的 `msi_irq_domain` 修复）双剖面 `build-main`/`build-recovery` 构建成功，产物 `sy108-main-20270101-1633`（161.7 MB）与 `sy108-recovery-20270101-1633`（33.2 MB）已上传 |
+| `4058748` | 修复工具链兜底缓存预建无 `.git` 目录导致 `bootstrap.py` 误判源码已存在、并误用外层仓库 `.git` 报 `cat-file` 128 的问题；工具链缓存仅在构建树缓存未命中时兜底恢复、按 profile 分 key 保存且防空目录重复保存 |
 
 ## 待处理清单
 
 | ID | 优先级 | 状态 | 模块 | 问题 / 目标 | 定位与依据 | 验收方式 |
 |---|---|---|---|---|---|---|
-| T-01 | P0 | 待确认 | 构建 | Linux 7.4 编译验证：run `53104839119` 在 `pcie-sprd-orca.c` 因 `dw_pcie_rp.irq_domain` 更名为 `msi_irq_domain` 失败；已在内核提交 `07a8c669` 修复并补工具链缓存（失败后也保存工具链），待重新构建 | `https://github.com/lai-art/sy108-mainline/actions/runs/53104839119` | `build-main` 与 `build-recovery` 均成功并产出 `sysupgrade.bin` / `boot.bin` |
 | T-02 | P0 | 待确认 | 内核配置 | `config-7.4`、`config-7.4-host`、`config-recovery` 从 7.3 沿用，需核对 7.4 新增/删除 Kconfig 符号（`sprd,orca-*` compatible 已逐一确认在 7.4 驱动 match 表中存在；UIS8520 5.15 里的 `udx710` 字符串属共用驱动树残留，不适用于 SY108） | `integration/openwrt/target/linux/sprd/udx710/config-7.4*` | 构建无 `__unmet direct dependencies` / 未知符号告警；关键功能项在 `.config` 中保留 |
 | T-03 | P1 | 待验证 | CI | `workflow_dispatch` 的 `profile` 输入已接入矩阵表达式（`11fe45d`），待验证单剖面运行 | `.github/workflows/build-firmware.yml` | 选择 `main` 时仅运行 `build-main`，选择 `recovery` 时仅运行 `build-recovery` |
 | T-04 | P1 | 待验证 | CI | 已增加 APK/签名/架构门禁（`11fe45d`），待下次构建验证 | `.github/workflows/build-firmware.yml` | 缺少关键配置时构建失败 |
