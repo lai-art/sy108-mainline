@@ -13,6 +13,10 @@ STOP=10
 USE_PROCD=0
 
 start() {
+	# Manual mode by default: do not even write the init-start log unless
+	# auto probing was explicitly enabled.
+	auto=$(uci -q get sy108_usbmode.state.auto 2>/dev/null)
+	[ "$auto" = "1" ] || return 0
 	# 先记一行：排查时第一件事就是看这一行在不在。日志保留在 /etc 以跨过
 	# 角色切换重启，但限制大小，避免无上限写 flash。
 	log=/etc/sy108-usb-auto.log

@@ -2,9 +2,10 @@ config sy108_usbmode 'state'
 	# The kernel actually booted. Written by /usr/libexec/sy108-usbmode after a
 	# successful kernel swap, never edited by hand.
 	option mode 'device'
-	# Boot-time probe. Set to 0 by the probe itself once the trial budget is
-	# spent, so an unattended board cannot reboot forever.
-	option auto '1'
+	# Manual mode by default: no automatic boot-time probe/reboot. Trigger
+	# `/usr/libexec/sy108-usbmode switch host|device` explicitly (detached
+	# background worker); enable auto probing only with `sy108-usbmode auto on`.
+	option auto '0'
 	# event   - only try host when the board MCU reports a real notification
 	#           (needs a working MCU UART channel; see docs)
 	# timeout - try host whenever nothing enumerates the gadget (historical,

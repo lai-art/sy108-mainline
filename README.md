@@ -38,7 +38,7 @@ U-Boot 与 SPL 在 `sy108-uboot-spl` 仓库中独立构建，详见 [构建维�
 
 - **Web 管理（LuCI）**：SY108 菜单提供设备状态监控、蜂窝网络管理（运营商扫描与选网、NR/LTE 频段/频点/小区锁定、APN 模板、IMS/VoLTE）、短信收发、硬件监测、CPU 调频与 DDR 频率监测、AT 命令终端与 IMEI 管理；系统维护页面提供主系统/Recovery 启动目标切换，软件页面基于 OpenWrt 25.12 的 APK 包管理器提供已装/可安装包查看、本地 `.apk` 上传与软件源配置。
 - **蜂窝数据平面**：基于原生 `netifd` 协议扩展与官方 DHCPv6 客户端管理 IPv4/IPv6 WAN 接入；`ipv6ra` 守护在蜂窝 RA 不续期时维护备用默认路由，并通过 RS 心跳与失败升级链自动恢复 IPv6 连通性。
-- **USB 网络管理**：主系统与 Recovery 均在 USB1（`0x29100000`）上提供 CDC-NCM 管理网口（默认管理地址 `192.168.9.1/24`，初始登录凭据 `root` / `admin`）。主系统默认启用 PAM U3 硬件加速，Recovery 使用软件 NCM；Main 固件同时携带 device/host 两个内核，通过 `udx-usbmode` 在 UBI boot 卷上切换以支持外接 USB 网卡/Wi-Fi 适配器。
+- **USB 网络管理**：主系统与 Recovery 均在 USB1（`0x29100000`）上提供 CDC-NCM 管理网口（默认管理地址 `192.168.9.1/24`，初始登录凭据 `root` / `admin`）。主系统默认启用 PAM U3 硬件加速，Recovery 使用软件 NCM；Main 固件同时携带 device/host 两个内核，默认手动切换：`/usr/libexec/sy108-usbmode switch host|device` 在后台写入目标内核并重启，`status` 可查看后台切换状态；需要无人值守探测时可用 `sy108-usbmode auto on` 开启。
 
 ## 现状、已知限制与待办
 

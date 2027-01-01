@@ -25,10 +25,13 @@ define Package/udx-usbmode/description
   The SY108 USB role is baked into each kernel's device tree (dr_mode), so the
   port cannot be flipped at run time. This package keeps two kernels
   (/etc/sy108-kernels/{device,host}.kernel) and switches by writing the chosen
-  one into the UBI boot volume and rebooting. The boot-time probe keeps device
-  mode when a host enumerates the NCM gadget and switches to host when nothing
-  does; a host boot that finds no adapter reverts to device in the same boot and
-  then stops probing, so an idle port cannot reboot forever.
+  one into the UBI boot volume and rebooting. Manual switching is the default:
+  `/usr/libexec/sy108-usbmode switch host|device` launches a detached background
+  worker so LuCI/SSH calls return immediately, and `status` reports the active
+  background switch. Boot-time auto probing is opt-in via `sy108-usbmode auto on`;
+  it keeps device mode when a host enumerates the NCM gadget and switches to host
+  when nothing does, with a bounded trial budget so an unattended board cannot
+  reboot forever.
 endef
 
 define Package/udx-usbmode/conffiles

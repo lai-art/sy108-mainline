@@ -9,6 +9,7 @@ set -u
 DIR=/etc/sy108-kernels
 MARK=/etc/sy108-usb-mode
 BOOT_NAME=boot
+SWITCH_LOCK=/var/lock/sy108-usbmode.switch
 
 die() {
 	printf 'sy108-usbmode: %s\n' "$*" >&2
@@ -105,6 +106,46 @@ write_kernel() {
 	sync
 }
 
+do_switch() {
+	local action=$1 want=$2 boot vol
+	case "$want" in
+	host|device) ;;
+	*) die "usage: $0 set|stage|switch host|device | auto on|off | probe" ;;
+	esac
+	boot=$(vol_dev "$BOOT_NAME") || die "boot volume not found"
+	# The device kernel is never shipped: dump the running one before leaving
+	# device mode, otherwise host -> device has nothing to write back and the
+	# board can only return by reflashing. Both directions need it.
+	[ "$(mode_now)" = "device" ] && ensure_device
+	k_ok "$want" || die "kernel $DIR/$want.kernel missing or not DHTB"
+	if same_file "$boot" "$DIR/$want.kernel"; then
+		# Boot volume already holds the requested role; fix a stale marker
+		# without an unnecessary UBI erase or reboot.
+		printf '%s\n' "$want" > "$MARK"
+		uci set "sy108_usbmode.state.mode=$want"
+		uci commit sy108_usbmode
+		sync
+		echo "already $want"
+		return 0
+	fi
+	echo "writing $(k_size "$want") bytes of $want kernel into $boot"
+	write_kernel "$want"
+	# 标记文件只是给人看的快照，真正的状态在 uci 里，顺手同步。
+	uci set "sy108_usbmode.state.mode=$want"
+	uci commit sy108_usbmode
+	# stage 只落盘不重启：留给下一次上电，适合"先准备好、再手动断电"的场合。
+	if [ "$action" = "stage" ]; then
+		echo "kernel written; next power-on boots $want (no reboot now)"
+		return 0
+	fi
+	echo "kernel written, rebooting into $want"
+	if [ -x /usr/sbin/udx-runtime ]; then
+		/usr/sbin/udx-runtime --reboot openwrt
+	else
+		reboot
+	fi
+}
+
 case "${1:-status}" in
 status)
 	h=no
@@ -120,47 +161,51 @@ status)
 			bk=device
 		fi
 	fi
+	switching=no
+	switch_target=none
+	if [ -d "$SWITCH_LOCK" ]; then
+		sp=$(cat "$SWITCH_LOCK/pid" 2>/dev/null)
+		if [ -n "$sp" ] && [ -d "/proc/$sp" ]; then
+			switching=yes
+			switch_target=$(cat "$SWITCH_LOCK/target" 2>/dev/null || echo none)
+		else
+			rmdir "$SWITCH_LOCK" 2>/dev/null
+		fi
+	fi
 	# running = 现在这个内核跑的是什么角色。device 内核会注册 UDC，
 	# host 内核没有 UDC（DTB 里 dr_mode=host），所以按 UDC 在不在判最准，
 	# 比读标记靠谱（标记是「下次开机要进哪个」，不是「现在在哪个」）。
 	run=host
 	[ -e /sys/class/udc/29100000.usb ] && run=device
-	printf 'mode=%s\nrunning=%s\nboot_kernel=%s\nhost_ready=%s\ndevice_ready=%s\nhost_size=%s\ndevice_size=%s\nboot=%s\nauto=%s\ntrigger=%s\n' \
-		"$(mode_now)" "$run" "$bk" "$h" "$d" "$(k_size host)" "$(k_size device)" "$boot" \
+	printf 'mode=%s\nrunning=%s\nboot_kernel=%s\nswitching=%s\nswitch_target=%s\nhost_ready=%s\ndevice_ready=%s\nhost_size=%s\ndevice_size=%s\nboot=%s\nauto=%s\ntrigger=%s\n' \
+		"$(mode_now)" "$run" "$bk" "$switching" "$switch_target" "$h" "$d" "$(k_size host)" "$(k_size device)" "$boot" \
 		"$(uci -q get sy108_usbmode.state.auto 2>/dev/null)" \
 		"$(uci -q get sy108_usbmode.state.trigger 2>/dev/null)"
 	;;
 set|stage)
+	do_switch "$1" "${2:-}"
+	;;
+switch)
+	# Manual, non-blocking switch: return immediately to LuCI/SSH while a
+	# detached worker writes the UBI boot volume and reboots. Lock prevents
+	# overlapping switches; status reports switching=yes and switch_target.
 	want="${2:-}"
 	case "$want" in
 	host|device) ;;
-	*) die "usage: $0 set|stage host|device | auto on|off | probe" ;;
+	*) die "usage: $0 switch host|device" ;;
 	esac
-	# The device kernel is never shipped: dump the running one before leaving
-	# device mode, otherwise host -> device has nothing to write back and the
-	# board can only return by reflashing. Both directions need it.
-	[ "$(mode_now)" = "device" ] && ensure_device
-	k_ok "$want" || die "kernel $DIR/$want.kernel missing or not DHTB"
-	if [ "$(mode_now)" = "$want" ]; then
-		echo "already $want"
-		exit 0
-	fi
-	echo "writing $(k_size "$want") bytes of $want kernel into $(vol_dev "$BOOT_NAME")"
-	write_kernel "$want"
-	# 标记文件只是给人看的快照，真正的状态在 uci 里，顺手同步。
-	uci set "sy108_usbmode.state.mode=$want"
-	uci commit sy108_usbmode
-	# stage 只落盘不重启：留给下一次上电，适合"先准备好、再手动断电"的场合。
-	if [ "$1" = "stage" ]; then
-		echo "kernel written; next power-on boots $want (no reboot now)"
-		exit 0
-	fi
-	echo "kernel written, rebooting into $want"
-	if [ -x /usr/sbin/udx-runtime ]; then
-		/usr/sbin/udx-runtime --reboot openwrt
-	else
-		reboot
-	fi
+	mkdir "$SWITCH_LOCK" 2>/dev/null || die "a background switch is already running"
+	printf '%s\n' "$want" > "$SWITCH_LOCK/target"
+	setsid "$0" --do-switch "$want" >/dev/null 2>&1 &
+	pid=$!
+	printf '%s\n' "$pid" > "$SWITCH_LOCK/pid"
+	printf 'background switch to %s started (pid %s)\n' "$want" "$pid"
+	;;
+--do-switch)
+	[ -d "$SWITCH_LOCK" ] || die "switch lock missing"
+	printf '%s\n' "$$" > "$SWITCH_LOCK/pid"
+	trap 'rmdir "$SWITCH_LOCK" 2>/dev/null' EXIT INT TERM
+	do_switch set "${2:-}"
 	;;
 auto)
 	# Re-arming after the probe spent its budget must also clear the counters,
@@ -191,6 +236,6 @@ probe)
 	exec /usr/libexec/sy108-usb-auto
 	;;
 *)
-	die "usage: $0 status | set|stage host|device | auto on|off | probe"
+	die "usage: $0 status | set|stage|switch host|device | auto on|off | probe"
 	;;
 esac
