@@ -54,7 +54,7 @@ U-Boot 与 SPL 在 `sy108-uboot-spl` 仓库中独立构建，详见 [构建维�
   - 不提供基带独立热复位；SIM 卡热插拔重识别尚未完成，现有复位控件不可用。
   - 运营商扫描/手动选网、NR/LTE 频段与频点/小区锁定、IMS/VoLTE 及 IMEI 修改等基带高级功能仅完成代码接入与基础验证，完整实网测试尚待进行。
   - 受限于测试环境信号较弱，尚未开展极限蜂窝吞吐性能测试。
-  - 语音 DSP／PCM 实验已暂停归档，当前固件不启用该通路。
+  - 语音 DSP／PCM 与 `udx-cellulard` 语音/媒体桥已并入主线（`voice`/`voice_media` 与内核 `CONFIG_SND_SOC_UDX710_VOICE=y`），仍以实网通话验证为主。
 - **Web 管理前端（LuCI）**：
   - 当前前端虽已切换至原生 LuCI 表单框架，但各页面的功能划分、状态联动与交互逻辑仍较为杂乱，待后续重新梳理与优化。
 - **外设与多机型支持**：
@@ -71,6 +71,7 @@ U-Boot 与 SPL 在 `sy108-uboot-spl` 仓库中独立构建，详见 [构建维�
 - [设备树与启动 ABI](docs/devicetree.md)
 - [USB 与 MCU 接口](docs/usb-mcu.md)
 - [已验证改动](docs/verified-changes.md)
+- [待处理问题台账](docs/TODO.md)（统一登记后续待办、性能项与待验证项）
 - [上游 issue 稿存档：USB3 U1/U2](docs/upstream-issue-usb3-lpm.md)
 - [设计与整改方案归档](docs/plans/README.md)（前端 / SIM / 测速等设计稿与决策记录，**非已实现功能**）
 

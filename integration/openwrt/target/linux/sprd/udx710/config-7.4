@@ -579,9 +579,10 @@ CONFIG_VIDEO_CAMERA_SENSOR=y
 CONFIG_VIDEO_DEV=y
 CONFIG_VIDEO_V4L2_I2C=y
 CONFIG_VIDEO_V4L2_SUBDEV_API=y
-# Dual role: the port still comes up as peripheral (management network) because
-# the board DTS sets usb-role-switch + role-switch-default-mode = "peripheral".
-# Host mode is opt-in at run time via /sys/class/usb_role/*/role.
+# Fixed peripheral device kernel: the compiled DTB (with 003-sy108-usb-fixed-role)
+# is fixed to dr_mode="peripheral" for the NCM management port; no role-switch
+# sysfs entry is exposed. Host mode is provided by the separate host kernel
+# (config-7.4-host + 900-usb-host.patch), selected by udx-usbmode.
 # CONFIG_USB_DWC3_HOST is not set
 CONFIG_USB_DWC3_DUAL_ROLE=y
 CONFIG_USB_DWC3_DEBUG=y

@@ -55,6 +55,15 @@
 |---|---|
 | `001-sy108-typec-detection.patch` | 移植 `sc27xx-typec.c`，仅做 Type-C 状态检测上报，不参与 DRP 角色切换 |
 | `002-sy108-usb3-lpm-disable.patch` | `&usb1_dwc3` 关闭 U1/U2 进入，修复 SuperSpeed 链路滑入 U1/U2 后丢包与高延迟；同时清除无驱动解析的死属性 `snps,usb3-u1u2-disable` |
+| `003-sy108-usb-fixed-role.patch` | 去掉内核 7.4 主系统 DTS 的 OTG 运行时角色属性，使 device/recovery 固定 peripheral，与双内核方案一致 |
+| `004-sy108-mcu-raw-frames.patch` | MCU 原始帧事件上报扩展 |
+| `005-drivers-dma-sprd-dma-agcp-defer-poll-sync.patch` | AGCP DMA 延迟探测、hrtimer 轮询与同步；已按 Linux 7.4 的 `clk_bulk` 重基 |
+| `006-sound-soc-sprd-mcdt-dma-start-bit.patch` | MCDT DMA 启动位与寄存器访问修正 |
+| `007-sound-soc-sprd-add-udx710-minimal-voice.patch` | 新增 UDX710 voice 最小驱动与 VBC 头文件 |
+| `008-arm64-dts-sprd-enable-udx710-voice.patch` | 设备树启用 voice 节点并补绑定文档 |
+| `009-drivers-mailbox-sprd-clear-agdsp-fifo-reset.patch` | mailbox AGDSP FIFO 复位清理 |
+| `010-drivers-soc-sprd-sipc-wwan-expose-all-at-rings.patch` | SIPC WWAN 暴露全部 AT 通道 |
+| `udx710/patches-7.4-host/900-usb-host.patch` | 仅 host 内核使用：将 `dr_mode` 固定为 `host` 并移除 PAMU3 offload |
 
 构建树在 `out/openwrt-build` 中被缓存，新增或修改补丁**不会**自动触发内核重编。为此 CI 有两道保护，本地构建时同样应手动执行：
 

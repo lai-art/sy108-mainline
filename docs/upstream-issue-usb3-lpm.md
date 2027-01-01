@@ -1,6 +1,9 @@
 # USB3 SuperSpeed 链路偶发不稳：`usb1_dwc3` 缺少主线 U1/U2 禁用 quirk（含实测与已验证补丁）
 
 > **存档说明**：本仓库 GitHub Issues 已关闭，因此该上游 issue 稿以文档形式归档于此。
+> 本文记录的是 Linux v7.3 / OpenWrt 25.12.5 时期的证据与路径；当前基线已升至 Linux v7.4 /
+> OpenWrt 25.12.7，补丁路径见 `integration/openwrt/target/linux/sprd/patches-7.4/002-sy108-usb3-lpm-disable.patch`，
+> 内核仓库见 `lai-art/linux-udx710`。
 > 正式提交上游 `jason-liu-4980/linux-udx710` 前请确认 §1 环境表中的提交号。
 > 修复已在本仓库落地：`integration/openwrt/target/linux/sprd/patches-7.3/002-sy108-usb3-lpm-disable.patch`（`3faacf5`），
 > 记录见 [`verified-changes.md`](verified-changes.md)，补丁机制见 [`build.md`](build.md#板级内核补丁)。

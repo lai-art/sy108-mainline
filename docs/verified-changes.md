@@ -2,6 +2,10 @@
 
 本文件记录在作者基线之上、**已在真机验证通过**并被接受进主线的改动。每条写明：改了什么、为什么、拿什么证明、怎么退。
 
+> **基线提示**：本文多数条目记录于 Linux v7.3 / OpenWrt 25.12.5–25.12.6 时期，文中的
+> `patches-7.3`、`config-7.3` 与 `14658d97` 是当时的历史路径与提交；当前基线为 Linux v7.4 /
+> OpenWrt 25.12.7，现行路径见 `docs/build.md` 与 `docs/TODO.md`。
+
 - 设计说明见[架构与接口](architecture.md)，构建维护见[构建维护](build.md)，未完成项见 README「现状、已知限制与待办」。
 - 验证环境：Soyealink SY108（UDX710），单台样机；主机 Windows + 原生 USB 3.0 口。
 - 记录时主线 HEAD：`3faacf5`；对应发布 tag：`v2026.11.10-usb3-lpm`。

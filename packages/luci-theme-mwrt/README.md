@@ -51,7 +51,7 @@ packages/luci-theme-mwrt/
 | 清除 `tmp/` 增量扫描状态，强制重扫 | `tools/bootstrap.py:74-92` | 跨 `:77-80` 的注释（去行首 `# ` 并拼接）`a package newly added under packages/ is invisible to Kconfig: its CONFIG_PACKAGE_<name>=y line is silently dropped`；删除 `tmp/.packageinfo`、`tmp/.packagedeps`、`tmp/.config-package.in`、`tmp/.config-feeds.in` 与 `tmp/info` |
 | 复制 profile config 并生成 Kconfig 符号 | `tools/build/firmware.py:44-45` | `shutil.copyfile(PROJECT / f'configs/openwrt-{a.profile}.config', tree / '.config')`；`run(['make', 'defconfig', *common])` |
 | 容器内 feed 落地路径（旁证） | `tools/build/firmware.py:50` | `package/feeds/sy108/sy108-image/host/compile` |
-| CI 缓存与包存活校验 | `.github/workflows/build-firmware.yml:105`、`:185-202` | `:105` 缓存 key 原文 `key: sy108-v3-${{ matrix.profile }}-${{ hashFiles('manifests/*.json', 'integration/openwrt/**', 'integration/openwrt/target/linux/sprd/patches-7.3/*.patch', 'packages/**', 'configs/**', 'tools/**') }}`（含 `packages/**`）；`:191-199` 的 `Verify requested packages survived defconfig` 逐个比对 `CONFIG_PACKAGE_*=y` |
+| CI 缓存与包存活校验 | `.github/workflows/build-firmware.yml:105`、`:185-202` | `:105` 缓存 key 原文 `key: sy108-v3-${{ matrix.profile }}-${{ hashFiles('manifests/*.json', 'integration/openwrt/**', 'integration/openwrt/target/linux/sprd/patches-7.4/*.patch', 'packages/**', 'configs/**', 'tools/**') }}`（含 `packages/**`）；`:191-199` 的 `Verify requested packages survived defconfig` 逐个比对 `CONFIG_PACKAGE_*=y` |
 
 ### `SCAN_DEPS` 与 `SY108_SOURCE_PATHS` 的作用（已核实）
 
