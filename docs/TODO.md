@@ -20,6 +20,7 @@
 | `eeab66d` | 内核 7.4 PCIe `msi_irq_domain` 适配（内核仓 `07a8c669`）与 HOST 内核无 UDC 下试启动确认修复 |
 | `c2c70a2` | Bark/Server酱/PushDeer/PushPlus/ntfy/Webhook 多通道推送、LuCI「USB 模式」Gadget profile 面板、原厂三文件逆向报告 `docs/oem-analysis.md` |
 | `0d44fa5` | 修复语音栈出厂自举断链：新增 `/usr/libexec/udx-voice-fw` 从 `nr_agdsp` 剥 512B DHTB 头提取 5MiB 载荷到 tmpfs，并在 `/vendor/firmware` 补齐 `agdsp` 与三个 VBC profile（原 `/lib/firmware`）链接，开机非运行态自动启动 AGDSP |
+| `e020abe` | Main 内置 `kmod-zram` 与 `zram-swap`（默认约 99 MiB、lzo、不读写闪存），显式固定依赖的 BusyBox 交换选项 |
 
 ## 待处理清单
 
@@ -50,6 +51,7 @@
 | T-23 | P1 | 待验证 | 推送通知 | 新增 Bark/Server酱/PushDeer/PushPlus/ntfy/Webhook 推送与 HMAC 签名（离线单测已过），默认启动 `udx-mail-notify` 并加 UI 启动按钮；待真机联网验证推送、去重与 ACL | `packages/udx-cellular/files/usr/sbin/udx-mail-notify`、`sms.js`、`luci-app-udx.json` | 开启推送后来电/新短信按通道送达且不重复；关闭时零 `ubus` 轮询 |
 | T-24 | P1 | 待验证 | 语音 / AGDSP | `0d44fa5` 落地后真机验证语音链路。SY108 `nr_agdsp`（两台实机 SHA-256 均为 `040dc673…`）横幅为 `ORCA_AUDCP_CPE_Y20211007_` / `AUDCP.ORCA.CPE`，与 H59 系列的 `Y2021` 属同一 AGDSP 固件分支，需对照 H59 的 4 类 AGDSP BUG 逐项排查（注意 H59 偏移不可直接套用，`CH0_h59`/`h59_decimate_2x` 是分析者命名而非固件符号）：① `VOICE_MIX_UL` 上下行混音串音/历史缓冲别名（我们 `voice_set_play_mode` 会下发 `SND_KCTL_TYPE_VOICE_MIX_UL`，`play_mode=1`）；② 抽取降采样重复：`voice_media_init` 设 `capture_type=0` → `startup_para.voice_record_type = capture_type + 1 = 1`，需实测确认是否等同于截图所述 `type=1` 触发两次 `decimate_2x`（花栗鼠音），对比 `capture_type` 0/1/2 与 8k/16k 抓取；③ 20ms 帧边界单样本跳变：AGDSP 8kHz 20ms=160 样本（`ADC_WATERMARK=160`），而我们 DMA fragment=640B、`period_bytes_min=1280`（8kHz 下 640 样本=80ms period），且播放端为 20ms(640B@16k) 前端帧对 40ms(1280B) HW period，另 `voice_scene_start` 与 `VBC_DAI_ID_VOICE_CAPTURE` 存在双 capture 通路；④ `CH4_h42` 共用状态指针是否触发（确认 `u640` 条件） | `packages/udx-cellular/src/native/voice_media.c`、`007-sound-soc-sprd-add-udx710-minimal-voice.patch`、`/usr/libexec/udx-voice-fw` | 开机后 `/vendor/firmware/{agdsp,audio_structure,dsp_vbc,cvs}` 可读且 `status` 为 `running=1 ready=1`；WSS 通话注入 440Hz/语音实测无花栗鼠音、无周期 20ms 爆音、无上下行混音串音/自回声；异常时 `dsp_hard_reset` 可恢复 |
 | T-25 | P3 | 待办 | 启动链（实验） | 现代 U-Boot 2026.10 在 UDX710 上已有可启动证据（`serial@24100000` 即本板 `serial0`/`stdout-path`，`chipram_env magic=0x43454e56 mode=0x104`=`BOOTLOADER_MODE_LOAD`，`sprd-nand` `98:aa:90:15:76` 256MiB 识别正常），但其环境为 `ENV_IS_NOWHERE`、尚无 `misc`/RTC 试启动状态机、DHTB Capsule/UBI 读取、`androidboot.serialno` 与 AGDSP/modem 加载移交。评估以独立实验分支移植 U-Boot 2026.10 proper：复用 `sy108-uboot-spl` 的原厂 chipram SPL/SML 签名封装（不替换量产 2015.07 `CONFIG_SY108_NATIVE_BOOT` 链），对齐 `openwrt-v1` 启动状态协议与内存布局（`0x82000000`/`0x80200000`/`0x85400000`/`0x85500000`），先过 QEMU/Unicorn 离线仿真，再经备用 `ubootbak` 可回滚路径上机 | `sy108-uboot-spl` `docs/platform.md`、`common/loader/sy108/`、串口启动日志 | 明确环境存储策略、试启动/看门狗回退、Capsule 校验与 SML 封装均可复现；不降低现有原生启动链可靠性 |
+| T-26 | P2 | 待验证 | 内存 / Swap | `zram-swap` 已进 Main 默认包，需真机验证 device 与 host 两套内核下 `zsmalloc.ko`/`zram.ko`/`lzo` 模块都能自动加载并挂载 swap（host 内核 `--kernel-only` 只出 Image/DTB、复用 device 构建的 `.ko`，需确认无符号/vermagic 差异）；同时验证 sysupgrade 与 APK 安装峰值下有收益且无异常卡顿 | `configs/openwrt-main.config`、`package/system/zram-swap/files/zram.init` | device 内核与切换至 host 内核后 `cat /proc/swaps` 均有约 99 MiB `/dev/zram0`，`cat /sys/block/zram0/comp_algorithm` 含已选算法（lzo），重启后自动生效；Recovery 未启用（未装该包）符合预期 |
 
 ## 登记规则
 
